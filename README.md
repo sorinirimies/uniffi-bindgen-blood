@@ -10,12 +10,16 @@ One UniFFI component containing synchronous standalone functions with `bool`,
 `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, owned `String`, owned `Vec<u8>`
 (UniFFI `bytes`), and `void` in their signatures. Nested `Option` and `Vec`
 values are generated recursively for numeric and boolean scalars, `String`,
-`bytes`, and supported records. Records may have nested owned fields; generated
-Blood types use `Record_<name>` with `f_<field>` fields. Empty, recursive,
-remote and method-bearing records are rejected, as are maps, enums, objects,
-callbacks, declared errors, async functions and multiple components. Only representative nested shapes have been linked
-tested; support does not establish that every nesting depth works in Blood
-0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
+`bytes`, supported records, enums and maps. Records may have nested owned fields;
+generated Blood types use `Record_<name>` with `f_<field>` fields. Local,
+non-recursive enums use `Enum_<name>` with `V_<variant>` variants and payload
+fields `f_0`, `f_1`, etc. Maps use Blood `Map<K, V>` with string, boolean or
+signed/unsigned integer keys and supported values. Empty, recursive, remote and
+method-bearing records, recursive, remote, non-exhaustive and method-bearing
+enums, unsupported map keys, objects, callbacks, declared errors, async functions
+and multiple components are rejected. Only representative nested shapes have
+been linked tested; support does not establish that every nesting depth works
+in Blood 0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
 lower to UniFFI's `i8` ABI. Borrowed bytes are not supported.
 
 Wrappers named `f_<rust_name>` require `UniffiFfi`; wrappers with owned string,
@@ -26,9 +30,13 @@ invalid UTF-8 or an oversized byte vector; other values are UniFFI call status
 codes. Rust panic messages are discarded, and the error buffer is freed. Owned
 byte vectors use UniFFI's signed, big-endian 32-bit length followed by bytes;
 top-level strings use raw UTF-8. Nested strings and bytes have signed big-endian 32-bit lengths; options use a
-0/1 tag and sequences a signed big-endian 32-bit count. Decoding checks tags,
-counts, truncation and trailing bytes, bounding sequence counts by the minimum
-encoded element size and remaining buffer before allocating elements. Inputs are copied into
+0/1 tag and sequences and maps a signed big-endian 32-bit count. Enum tags are
+one-based signed big-endian 32-bit variant indices, independent of Rust's explicit
+discriminants. Maps have no stable cross-language ordering; duplicate decoded keys
+use the last value, matching UniFFI. Blood's standard `Map` uses an unseeded hash
+and is not HashDoS-safe, so do not feed generated map decoders adversarial keys.
+Decoding checks tags, counts, truncation and trailing bytes, bounding collection
+counts by the minimum encoded entry size and remaining buffer before allocation. Inputs are copied into
 Rust-allocated buffers;
 results are copied into Blood-owned values and freed through the component's
 Rust allocator. If a later allocation fails, previously allocated inputs are
@@ -97,14 +105,13 @@ ownership-probe linked tests. Gitea and Forgejo execution has not yet been verif
 
 The linked fixture exercises scalar boundaries, booleans, empty and Unicode
 strings (including NUL), empty and arbitrary bytes, multiple owned inputs and
-Rust panics, nested records with owned fields, and recursive representative signed, floating-point, unsigned, boolean, string and byte containers. Golden and negative
-tests cover wire prefixes, truncated, negative and trailing lengths, invalid
-option tags and invalid UTF-8. A separate linked fixture
-intercepts real Rust allocator/free calls to verify cleanup on the second and
-third allocation failures and that copied, malformed and panic buffers are freed.
-All eighteen main and six ownership-probe linked tests also passed with Blood's
-`--asan` mode on Linux x86-64; this is not a leak proof for uninstrumented Rust
-internals.
+Rust panics, nested records, flat and payload enums and maps with supported key
+types. Golden and negative tests cover tags, duplicate keys, invalid UTF-8,
+truncated, negative and trailing lengths. A separate linked fixture intercepts
+real Rust allocator/free calls to verify cleanup on allocation failures and that
+copied, malformed and panic buffers are freed. Locally, 26 main and 7
+ownership-probe linked tests passed on Linux x86-64, also with Blood's
+AddressSanitizer mode; this is not a leak proof for uninstrumented Rust internals.
 Local Blood tests were run on Linux x86-64; other ABIs and fetched-package
 consumption remain unverified. Rust tests cover signatures, staging, cleanup
 generation, unsupported definitions and an empty namespace. `cargo deny check`
@@ -122,9 +129,9 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 
 - Make the ABI representation portable and verify it on every supported target.
 - Resolve the upstream `basic-toml` advisory before publishing.
-- Add maps, enums and typed errors, and broaden record coverage,
-  with linked and malformed-wire tests for each type. Verify deeper container
-  ownership and independent package consumption with Blood 0.0.23.
+- Add typed errors and broaden record, enum and map-key coverage with linked
+  and malformed-wire tests. Verify deeper container ownership and independent
+  package consumption with Blood 0.0.23.
 - Verify strings and bytes in a separately consumed Blood package and on another ABI;
   use allocator instrumentation and ASan beyond the existing Linux fixture.
 - Add objects, callbacks, async and multiple components with explicit lifetime

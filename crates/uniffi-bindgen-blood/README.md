@@ -2,7 +2,9 @@
 
 Experimental and unpublished UniFFI 0.33 to Blood 0.0.23 binding generator.
 Non-empty, non-recursive local records with supported fields are generated as
-`Record_<name>` with `f_<field>` members; see the workspace README for limits.
+`Record_<name>` with `f_<field>` members. Local non-recursive enums use
+`Enum_<name>` and `V_<variant>`; maps support string, boolean and integer keys.
+See the workspace README for verified shapes and limits.
 See the [workspace README](../../README.md) for supported signatures, safety
 limitations, commands, and verification status.
 

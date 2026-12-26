@@ -55,13 +55,14 @@ fn is_owned(ty: &Type) -> bool {
 
 pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     ensure!(
-        ci.enum_definitions().is_empty()
-            && ci.object_definitions().is_empty()
-            && ci.callback_interface_definitions().is_empty(),
-        "enums, objects and callbacks are not supported"
+        ci.object_definitions().is_empty() && ci.callback_interface_definitions().is_empty(),
+        "objects and callbacks are not supported"
     );
     for record in ci.record_definitions() {
         containers::validate(ci, &record.as_type(), &mut Vec::new())?;
+    }
+    for definition in ci.enum_definitions() {
+        containers::validate(ci, &definition.as_type(), &mut Vec::new())?;
     }
     for function in ci.function_definitions() {
         for ty in function
@@ -343,8 +344,8 @@ impl BindingGenerator for Generator {
 
 #[cfg(test)]
 mod tests {
-    use super::render;
-    use uniffi_bindgen::ComponentInterface;
+    use super::{containers, render};
+    use uniffi_bindgen::{ComponentInterface, interface::Type};
 
     fn generate(udl: &str) -> anyhow::Result<String> {
         let mut ci = ComponentInterface::from_webidl(udl, "demo")?;
@@ -454,19 +455,54 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_type_fails_closed() {
-        assert!(
-            generate("namespace demo { sequence<Test> greet(); }; enum Test { \"x\" }; ").is_err()
-        );
-        assert!(generate("not valid udl").is_err());
-        assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
-        assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
+    fn enum_codecs_use_ordinal_tags_and_payloads() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { Example echo(Example x); }; [Enum] interface Example { Empty(); Message(string text, u32 count); };",
+        )?;
+        assert!(out.contains("pub enum Enum_Example"));
+        assert!(out.contains("V_Message { f_0: str, f_1: u32,"));
+        assert!(out.contains("write_wire_u32(mut out, 2u32)"));
+        assert!(out.contains("read_string(bytes, mut offset)?"));
+        assert!(out.contains("_ => fail UniffiError { code: -2 }"));
+        Ok(())
+    }
+
+    #[test]
+    fn string_keyed_map_uses_checked_recursive_wire_codec() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { record<DOMString, sequence<u32>> echo(record<DOMString, sequence<u32>> value); };",
+        )?;
+        assert!(out.contains("Map<str, Vec<u32>>"));
+        assert!(out.contains("write_string(mut out, keys[i])?"));
+        assert!(out.contains("write_sequence_u32(mut out, values[i])?"));
+        assert!(out.contains("count > (bytes.len - offset) / 8u64"));
+        assert!(out.contains("out.insert(key, value)"));
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_map_keys_and_recursive_enum_fail_closed() -> anyhow::Result<()> {
+        let ci = ComponentInterface::from_webidl("namespace demo {};", "demo")?;
+        let unsupported = Type::Map {
+            key_type: Box::new(Type::Float64),
+            value_type: Box::new(Type::String),
+        };
+        assert!(containers::validate(&ci, &unsupported, &mut Vec::new()).is_err());
         assert!(
             generate(
-                "namespace demo {}; dictionary Point { sequence<Test> x; }; enum Test { \"x\" };"
+                "namespace demo { Node echo(Node n); }; [Enum] interface Node { Next(Node? n); };"
             )
             .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_type_fails_closed() {
+        assert!(generate("not valid udl").is_err());
+        assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
+        assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
+        assert!(generate("namespace demo { [Throws=Problem] void work(); }; [Error] enum Problem { \"bad\" };").is_err());
     }
 
     #[test]

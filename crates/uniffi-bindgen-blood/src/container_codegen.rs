@@ -25,6 +25,30 @@ pub(crate) fn validate(ci: &ComponentInterface, ty: &Type, active: &mut Vec<Stri
         Type::Optional { inner_type } | Type::Sequence { inner_type } => {
             validate(ci, inner_type, active)
         }
+        Type::Map {
+            key_type,
+            value_type,
+        } => {
+            anyhow::ensure!(
+                matches!(
+                    key_type.as_ref(),
+                    Type::String
+                        | Type::UInt8
+                        | Type::UInt16
+                        | Type::UInt32
+                        | Type::UInt64
+                        | Type::Int8
+                        | Type::Int16
+                        | Type::Int32
+                        | Type::Int64
+                        | Type::Boolean
+                ),
+                "unsupported map key type: {key_type:?}"
+            );
+            validate(ci, key_type, active)?;
+            validate(ci, value_type, active)
+        }
+        Type::Enum { name, .. } => validate_enum(ci, ty, name, active),
         Type::Record { name, .. } => {
             anyhow::ensure!(
                 !active.contains(name),
@@ -69,10 +93,66 @@ pub(crate) fn validate(ci: &ComponentInterface, ty: &Type, active: &mut Vec<Stri
     }
 }
 
+fn validate_enum(
+    ci: &ComponentInterface,
+    ty: &Type,
+    name: &str,
+    active: &mut Vec<String>,
+) -> Result<()> {
+    anyhow::ensure!(
+        !active.iter().any(|item| item == name),
+        "recursive enums are not supported: {name}"
+    );
+    anyhow::ensure!(
+        name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        "invalid enum name"
+    );
+    let definition = ci
+        .get_enum_definition(name)
+        .ok_or_else(|| anyhow::anyhow!("unknown enum: {name}"))?;
+    anyhow::ensure!(
+        definition.as_type() == *ty && !definition.remote(),
+        "external enums are not supported: {name}"
+    );
+    anyhow::ensure!(
+        !ci.is_name_used_as_error(name),
+        "declared errors are not supported: {name}"
+    );
+    anyhow::ensure!(
+        !definition.variants().is_empty() && !definition.is_non_exhaustive(),
+        "empty and non-exhaustive enums are not supported: {name}"
+    );
+    anyhow::ensure!(
+        definition.constructors().is_empty()
+            && definition.methods().is_empty()
+            && definition.iter_ffi_function_definitions().next().is_none(),
+        "enum methods are not supported: {name}"
+    );
+    active.push(name.into());
+    for variant in definition.variants() {
+        anyhow::ensure!(
+            variant
+                .name()
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "invalid enum variant name"
+        );
+        for field in variant.fields() {
+            validate(ci, &field.as_type(), active)?;
+        }
+    }
+    active.pop();
+    Ok(())
+}
+
 pub(crate) fn is_container(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Optional { .. } | Type::Sequence { .. } | Type::Record { .. }
+        Type::Optional { .. }
+            | Type::Sequence { .. }
+            | Type::Record { .. }
+            | Type::Enum { .. }
+            | Type::Map { .. }
     )
 }
 
@@ -92,6 +172,11 @@ pub(crate) fn name(ty: &Type) -> Result<String> {
         Type::String => "string".into(),
         Type::Bytes => "bytes".into(),
         Type::Record { name, .. } => format!("record_{name}"),
+        Type::Enum { name, .. } => format!("enum_{name}"),
+        Type::Map {
+            key_type,
+            value_type,
+        } => format!("map_{}_{}", name(key_type)?, name(value_type)?),
         Type::Optional { inner_type } => format!("optional_{}", name(inner_type)?),
         Type::Sequence { inner_type } => format!("sequence_{}", name(inner_type)?),
         _ => bail!("unsupported nested UniFFI type: {ty:?}"),
@@ -114,6 +199,15 @@ pub(crate) fn blood_type(ty: &Type) -> Result<String> {
         Type::String => "str".into(),
         Type::Bytes => "Vec<u8>".into(),
         Type::Record { name, .. } => format!("Record_{name}"),
+        Type::Enum { name, .. } => format!("Enum_{name}"),
+        Type::Map {
+            key_type,
+            value_type,
+        } => format!(
+            "Map<{}, {}>",
+            blood_type(key_type)?,
+            blood_type(value_type)?
+        ),
         Type::Optional { inner_type } => format!("Option<{}>", blood_type(inner_type)?),
         Type::Sequence { inner_type } => format!("Vec<{}>", blood_type(inner_type)?),
         _ => bail!("unsupported nested UniFFI type: {ty:?}"),
@@ -128,7 +222,9 @@ fn min_size(ty: &Type) -> u8 {
         | Type::Float32
         | Type::String
         | Type::Bytes
-        | Type::Sequence { .. } => 4,
+        | Type::Sequence { .. }
+        | Type::Map { .. }
+        | Type::Enum { .. } => 4,
         Type::UInt64 | Type::Int64 | Type::Float64 => 8,
         _ => 1,
     }
@@ -137,6 +233,14 @@ fn min_size(ty: &Type) -> u8 {
 fn collect(ci: &ComponentInterface, ty: &Type, all: &mut BTreeMap<String, Type>) -> Result<()> {
     if let Type::Optional { inner_type } | Type::Sequence { inner_type } = ty {
         collect(ci, inner_type, all)?;
+    }
+    if let Type::Map {
+        key_type,
+        value_type,
+    } = ty
+    {
+        collect(ci, key_type, all)?;
+        collect(ci, value_type, all)?;
     }
     let unsigned = match ty {
         Type::Int8 => Some(Type::UInt8),
@@ -154,6 +258,16 @@ fn collect(ci: &ComponentInterface, ty: &Type, all: &mut BTreeMap<String, Type>)
             .ok_or_else(|| anyhow::anyhow!("unknown record: {name}"))?;
         for field in record.fields() {
             collect(ci, &field.as_type(), all)?;
+        }
+    }
+    if let Type::Enum { name, .. } = ty {
+        let definition = ci
+            .get_enum_definition(name)
+            .ok_or_else(|| anyhow::anyhow!("unknown enum: {name}"))?;
+        for variant in definition.variants() {
+            for field in variant.fields() {
+                collect(ci, &field.as_type(), all)?;
+            }
         }
     }
     all.insert(name(ty)?, ty.clone());
@@ -179,6 +293,26 @@ pub(crate) fn render(ci: &ComponentInterface, types: impl Iterator<Item = Type>)
                     field.name(),
                     blood_type(&field.as_type())?
                 )?;
+            }
+            out.push_str("}\n");
+        }
+    }
+    for ty in all.values() {
+        if let Type::Enum { name, .. } = ty {
+            let definition = ci
+                .get_enum_definition(name)
+                .ok_or_else(|| anyhow::anyhow!("unknown enum: {name}"))?;
+            writeln!(out, "\npub enum Enum_{name} {{")?;
+            for variant in definition.variants() {
+                write!(out, "    V_{}", variant.name())?;
+                if !variant.fields().is_empty() {
+                    out.push_str(" { ");
+                    for (i, field) in variant.fields().iter().enumerate() {
+                        write!(out, "f_{i}: {}, ", blood_type(&field.as_type())?)?;
+                    }
+                    out.push('}');
+                }
+                out.push('\n');
             }
             out.push_str("}\n");
         }
@@ -215,6 +349,8 @@ fn render_one(ci: &ComponentInterface, out: &mut String, codec: &str, ty: &Type)
                 writeln!(out, "    write_{}(mut out, value.f_{})?", name(&field.as_type())?, field.name())?;
             }
         }
+        Type::Enum { name: enum_name, .. } => render_enum_write(ci, out, enum_name)?,
+        Type::Map { key_type, value_type } => writeln!(out, "    let keys = value.keys_view()\n    let values = value.values_view()\n    if keys.len > 2147483647u64 {{ fail UniffiError {{ code: -2 }} }}\n    write_wire_u32(mut out, keys.len.to_u32())\n    for i in 0..keys.len {{\n        write_{}(mut out, keys[i])?\n        write_{}(mut out, values[i])?\n    }}", name(key_type)?, name(value_type)?)?,
         Type::Optional { inner_type } => writeln!(out, "    match value {{\n        .None => out.push(0u8),\n        .Some(v) => {{ out.push(1u8); write_{}(mut out, v)? }},\n    }}", name(inner_type)?)?,
         Type::Sequence { inner_type } => writeln!(out, "    let view = value.view_of()\n    if view.len > 2147483647u64 {{ fail UniffiError {{ code: -2 }} }}\n    write_wire_u32(mut out, view.len.to_u32())\n    for i in 0..view.len {{ write_{}(mut out, view[i])? }}", name(inner_type)?)?,
         _ => bail!("unsupported nested UniFFI type: {ty:?}"),
@@ -248,6 +384,8 @@ fn render_one(ci: &ComponentInterface, out: &mut String, codec: &str, ty: &Type)
             }
             out.push_str("    }\n");
         }
+        Type::Enum { name: enum_name, .. } => render_enum_read(ci, out, enum_name)?,
+        Type::Map { key_type, value_type } => writeln!(out, "    let count = read_wire_u32(bytes, mut offset)?.to_u64()\n    if count > 2147483647u64 || count > (bytes.len - offset) / {}u64 {{ fail UniffiError {{ code: -2 }} }}\n    let out = Map.new<{}, {}>()\n    for _i in 0..count {{\n        let key = read_{}(bytes, mut offset)?\n        let value = read_{}(bytes, mut offset)?\n        out.insert(key, value)\n    }}\n    out", u16::from(min_size(key_type)) + u16::from(min_size(value_type)), blood_type(key_type)?, blood_type(value_type)?, name(key_type)?, name(value_type)?)?,
         Type::Optional { inner_type } => writeln!(out, "    let tag = read_wire_byte(bytes, mut offset)?\n    if tag == 0 {{ return .None }}\n    if tag != 1 {{ fail UniffiError {{ code: -2 }} }}\n    .Some(read_{}(bytes, mut offset)?)", name(inner_type)?)?,
         Type::Sequence { inner_type } => writeln!(out, "    let count = read_wire_u32(bytes, mut offset)?.to_u64()\n    if count > 2147483647u64 || count > (bytes.len - offset) / {}u64 {{ fail UniffiError {{ code: -2 }} }}\n    let out = Vec.new<{}>()\n    for _i in 0..count {{ out.push(read_{}(bytes, mut offset)?) }}\n    out", min_size(inner_type), blood_type(inner_type)?, name(inner_type)?)?,
         _ => bail!("unsupported nested UniFFI type: {ty:?}"),
@@ -259,5 +397,61 @@ fn render_one(ci: &ComponentInterface, out: &mut String, codec: &str, ty: &Type)
             "priv fn encode_{codec}(value: {blood}) -> Vec<u8> fails {{ UniffiError }} {{\n    let out = Vec.new<u8>()\n    write_{codec}(mut out, value)?\n    out\n}}\npriv fn decode_{codec}(bytes: Vec<u8>) -> {blood} fails {{ UniffiError }} {{\n    let view = bytes.view_of()\n    let offset = 0u64\n    let value = read_{codec}(view, mut offset)?\n    if offset != view.len {{ fail UniffiError {{ code: -2 }} }}\n    value\n}}"
         )?;
     }
+    Ok(())
+}
+
+fn render_enum_write(ci: &ComponentInterface, out: &mut String, enum_name: &str) -> Result<()> {
+    let definition = ci
+        .get_enum_definition(enum_name)
+        .ok_or_else(|| anyhow::anyhow!("unknown enum: {enum_name}"))?;
+    out.push_str("    match value {\n");
+    for (index, variant) in definition.variants().iter().enumerate() {
+        write!(out, "        .V_{}", variant.name())?;
+        if !variant.fields().is_empty() {
+            out.push_str(" { ");
+            for i in 0..variant.fields().len() {
+                write!(out, "f_{i}: v_{i}, ")?;
+            }
+            out.push('}');
+        }
+        writeln!(out, " => {{ write_wire_u32(mut out, {}u32)", index + 1)?;
+        for (i, field) in variant.fields().iter().enumerate() {
+            writeln!(
+                out,
+                "            write_{}(mut out, v_{i})?",
+                name(&field.as_type())?
+            )?;
+        }
+        out.push_str("        },\n");
+    }
+    out.push_str("    }\n");
+    Ok(())
+}
+
+fn render_enum_read(ci: &ComponentInterface, out: &mut String, enum_name: &str) -> Result<()> {
+    let definition = ci
+        .get_enum_definition(enum_name)
+        .ok_or_else(|| anyhow::anyhow!("unknown enum: {enum_name}"))?;
+    out.push_str("    let tag = read_wire_u32(bytes, mut offset)?\n    match tag {\n");
+    for (index, variant) in definition.variants().iter().enumerate() {
+        writeln!(out, "        {} => {{", index + 1)?;
+        for (i, field) in variant.fields().iter().enumerate() {
+            writeln!(
+                out,
+                "            let v_{i} = read_{}(bytes, mut offset)?",
+                name(&field.as_type())?
+            )?;
+        }
+        write!(out, "            Enum_{enum_name}.V_{}", variant.name())?;
+        if !variant.fields().is_empty() {
+            out.push_str(" { ");
+            for i in 0..variant.fields().len() {
+                write!(out, "f_{i}: v_{i}, ")?;
+            }
+            out.push('}');
+        }
+        out.push_str("\n        },\n");
+    }
+    out.push_str("        _ => fail UniffiError { code: -2 },\n    }\n");
     Ok(())
 }

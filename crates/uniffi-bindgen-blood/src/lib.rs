@@ -1,5 +1,5 @@
 //! Experimental Blood bindings generator for UniFFI 0.33.
-//! Supports synchronous scalar, owned string/byte, supported records and recursive containers.
+//! Supports synchronous scalars, owned values, records, enums and recursive containers.
 mod bindgen;
 mod codegen;
 mod container_codegen;

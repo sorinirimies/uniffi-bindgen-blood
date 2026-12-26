@@ -146,3 +146,46 @@ fn echo_i32_list(value: Vec<i32>) -> Vec<i32> { value }
 fn echo_optional_f64(value: Option<f64>) -> Option<f64> { value }
 #[uniffi::export]
 fn compare_persons(_first: Person, _second: Person) -> bool { true }
+
+#[derive(uniffi::Enum)]
+#[repr(i32)]
+enum Color { Red = 12, Blue = 40, Green = 100 }
+#[derive(uniffi::Enum)]
+enum Message {
+    Empty,
+    Text { content: String, sequence: Vec<u32> },
+    Count { value: i64 },
+    Tuple(String, u8),
+}
+#[uniffi::export]
+fn echo_color(value: Color) -> Color { value }
+#[uniffi::export]
+fn echo_message(value: Message) -> Message { value }
+#[uniffi::export]
+fn echo_messages(value: Vec<Message>) -> Vec<Message> { value }
+
+#[uniffi::export]
+fn echo_map(value: std::collections::HashMap<String, u32>) -> std::collections::HashMap<String, u32> { value }
+#[uniffi::export]
+fn echo_owned_map(value: std::collections::HashMap<String, Vec<String>>) -> std::collections::HashMap<String, Vec<String>> { value }
+#[uniffi::export]
+fn echo_message_map(value: std::collections::HashMap<String, Message>) -> std::collections::HashMap<String, Message> { value }
+#[uniffi::export]
+fn compare_map_and_message(_first: std::collections::HashMap<String, Vec<String>>, _second: Message) -> bool { true }
+#[uniffi::export]
+fn echo_integer_map(value: std::collections::HashMap<i64, String>) -> std::collections::HashMap<i64, String> { value }
+#[uniffi::export]
+fn echo_bool_map(value: std::collections::HashMap<bool, u8>) -> std::collections::HashMap<bool, u8> { value }
+#[uniffi::export]
+fn echo_unsigned_map(value: std::collections::HashMap<u32, u32>) -> std::collections::HashMap<u32, u32> { value }
+#[derive(uniffi::Record)]
+struct MapKeys {
+    u8s: std::collections::HashMap<u8, u8>,
+    u16s: std::collections::HashMap<u16, u8>,
+    u64s: std::collections::HashMap<u64, u8>,
+    i8s: std::collections::HashMap<i8, u8>,
+    i16s: std::collections::HashMap<i16, u8>,
+    i32s: std::collections::HashMap<i32, u8>,
+}
+#[uniffi::export]
+fn echo_map_keys(value: MapKeys) -> MapKeys { value }

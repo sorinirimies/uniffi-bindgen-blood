@@ -315,3 +315,164 @@ test "record and nested signed floats preserve wire bits" {
         assert(nan.to_bits() == 0x7ff8000000000042u64)
     }
 }
+
+test "enums roundtrip and ordinal wire" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let color = f_echo_color(Enum_Color.V_Blue)?
+        match color { .V_Blue => {}, _ => assert(false) }
+        let encoded = encode_enum_Color(Enum_Color.V_Blue)?
+        assert(encoded.len() == 4)
+        assert(encoded.view_of()[3] == 2)
+        let values = Vec.new<u32>()
+        values.push(42u32)
+        let message = f_echo_message(Enum_Message.V_Text { f_0: "é\0", f_1: values })?
+        match message {
+            .V_Text { f_0: text, f_1: numbers } => {
+                assert(text == "é\0")
+                assert(numbers.len() == 1)
+                assert(numbers.view_of()[0] == 42)
+            },
+            _ => assert(false),
+        }
+        let messages = Vec.new<Enum_Message>()
+        messages.push(Enum_Message.V_Empty)
+        messages.push(Enum_Message.V_Count { f_0: -4 })
+        let result = f_echo_messages(messages)?
+        assert(result.len() == 2)
+        match result.view_of()[1] { .V_Count(value) => assert(value == -4), _ => assert(false) }
+        let tuple = f_echo_message(Enum_Message.V_Tuple { f_0: "tuple", f_1: 255u8 })?
+        match tuple { .V_Tuple { f_0: text, f_1: byte } => { assert(text == "tuple"); assert(byte == 255) }, _ => assert(false) }
+    }
+}
+
+test "enum malformed tags and payloads" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+    assert(f_echo_color(Enum_Color.V_Red)? is .V_Red)
+    let bad = Vec.new<u8>()
+    bad.push(0u8); bad.push(0u8); bad.push(0u8); bad.push(0u8)
+    assert((try decode_enum_Message(bad)).is_err())
+    let unknown = Vec.new<u8>()
+    unknown.push(0u8); unknown.push(0u8); unknown.push(0u8); unknown.push(5u8)
+    assert((try decode_enum_Message(unknown)).is_err())
+    let short = Vec.new<u8>()
+    short.push(0u8); short.push(0u8); short.push(0u8); short.push(2u8)
+    assert((try decode_enum_Message(short)).is_err())
+    let trailing = Vec.new<u8>()
+    trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(1u8); trailing.push(0u8)
+    assert((try decode_enum_Message(trailing)).is_err())
+    }
+}
+
+test "maps roundtrip and wire" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let map = Map.new<str, u32>()
+        map.insert("é\0", 42u32)
+        map.insert("", 7u32)
+        let encoded = encode_map_string_u32(map)?
+        assert(encoded.view_of()[3] == 2)
+        assert(encoded.view_of()[7] == 3)
+        let result = f_echo_map(map)?
+        assert(result.len() == 2)
+        assert(result.lookup("é\0") == .Some(42u32))
+        assert(result.lookup("") == .Some(7u32))
+        let words = Vec.new<str>()
+        words.push("one"); words.push("deux")
+        let other = Map.new<str, Vec<str>>()
+        other.insert("words", words)
+        let output = f_echo_owned_map(other)?
+        assert(output.len() == 1)
+        let values = output.values_view()
+        assert(values[0].len() == 2)
+        assert(values[0].view_of()[1] == "deux")
+    }
+}
+
+test "maps reject malformed counts and entries" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_echo_map(Map.new<str, u32>())?.len() == 0)
+        let negative = Vec.new<u8>()
+        negative.push(255u8); negative.push(255u8); negative.push(255u8); negative.push(255u8)
+        assert((try decode_map_string_u32(negative)).is_err())
+        let short = Vec.new<u8>()
+        short.push(0u8); short.push(0u8); short.push(0u8); short.push(1u8)
+        assert((try decode_map_string_u32(short)).is_err())
+        let trailing = Vec.new<u8>()
+        trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8)
+        assert((try decode_map_string_u32(trailing)).is_err())
+        let invalid = Vec.new<u8>()
+        invalid.push(0u8); invalid.push(0u8); invalid.push(0u8); invalid.push(1u8)
+        invalid.push(0u8); invalid.push(0u8); invalid.push(0u8); invalid.push(1u8); invalid.push(255u8)
+        invalid.push(0u8); invalid.push(0u8); invalid.push(0u8); invalid.push(1u8)
+        assert((try decode_map_string_u32(invalid)).is_err())
+    }
+}
+
+test "maps can contain enums with owned payloads" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let values = Vec.new<u32>(); values.push(9u32)
+        let map = Map.new<str, Enum_Message>()
+        map.insert("text", Enum_Message.V_Text { f_0: "owned", f_1: values })
+        let result = f_echo_message_map(map)?
+        assert(result.len() == 1)
+        match result.values_view()[0] {
+            .V_Text { f_0: text, f_1: numbers } => {
+                assert(text == "owned")
+                assert(numbers.view_of()[0] == 9)
+            },
+            _ => assert(false),
+        }
+    }
+}
+
+test "duplicate map keys use last entry" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_echo_map(Map.new<str, u32>())?.len() == 0)
+        let wire = Vec.new<u8>()
+        wire.push(0u8); wire.push(0u8); wire.push(0u8); wire.push(2u8)
+        for i in 0..2u8 {
+            wire.push(0u8); wire.push(0u8); wire.push(0u8); wire.push(1u8); wire.push(97u8)
+            wire.push(0u8); wire.push(0u8); wire.push(0u8); wire.push(i)
+        }
+        let map = decode_map_string_u32(wire)?
+        assert(map.len() == 1)
+        assert(map.lookup("a") == .Some(1u32))
+    }
+}
+
+test "integer and boolean map keys" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let values = Map.new<i64, str>()
+        values.insert(-9i64, "negative")
+        values.insert(42i64, "positive")
+        let result = f_echo_integer_map(values)?
+        assert(result.lookup(-9i64) == .Some("negative"))
+        assert(result.lookup(42i64) == .Some("positive"))
+        let flags = Map.new<bool, u8>()
+        flags.insert(false, 2u8)
+        flags.insert(true, 3u8)
+        let output = f_echo_bool_map(flags)?
+        assert(output.lookup(false) == .Some(2u8))
+        assert(output.lookup(true) == .Some(3u8))
+        let unsigned = Map.new<u32, u32>()
+        unsigned.insert(4294967295u32, 1u32)
+        assert(f_echo_unsigned_map(unsigned)?.lookup(4294967295u32) == .Some(1u32))
+    }
+}
+
+test "remaining integer map key widths" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let u8s = Map.new<u8, u8>(); u8s.insert(255u8, 1u8)
+        let u16s = Map.new<u16, u8>(); u16s.insert(65535u16, 2u8)
+        let u64s = Map.new<u64, u8>(); u64s.insert(18446744073709551615u64, 3u8)
+        let i8s = Map.new<i8, u8>(); i8s.insert(-128i8, 4u8)
+        let i16s = Map.new<i16, u8>(); i16s.insert(-32768i16, 5u8)
+        let i32s = Map.new<i32, u8>(); i32s.insert(-2147483648i32, 6u8)
+        let result = f_echo_map_keys(Record_MapKeys { f_u8s: u8s, f_u16s: u16s, f_u64s: u64s, f_i8s: i8s, f_i16s: i16s, f_i32s: i32s })?
+        assert(result.f_u8s.lookup(255u8) == .Some(1u8))
+        assert(result.f_u16s.lookup(65535u16) == .Some(2u8))
+        assert(result.f_u64s.lookup(18446744073709551615u64) == .Some(3u8))
+        assert(result.f_i8s.lookup(-128i8) == .Some(4u8))
+        assert(result.f_i16s.lookup(-32768i16) == .Some(5u8))
+        assert(result.f_i32s.lookup(-2147483648i32) == .Some(6u8))
+    }
+}

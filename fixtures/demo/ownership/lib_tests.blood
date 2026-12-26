@@ -95,3 +95,18 @@ test "regression later record allocation failure frees first buffer" {
         assert(Probe.allocated() == 1 && Probe.freed() == 1)
     }
 }
+
+test "regression later enum allocation failure frees map buffer" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let map = Map.new<str, Vec<str>>()
+        let words = Vec.new<str>(); words.push("owned")
+        map.insert("key", words)
+        let values = Vec.new<u32>(); values.push(1u32)
+        let message = Enum_Message.V_Text { f_0: "hello", f_1: values }
+        Probe.reset(2)
+        let result = try f_compare_map_and_message(map, message)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 9)
+        assert(Probe.allocated() == 1 && Probe.freed() == 1)
+    }
+}
