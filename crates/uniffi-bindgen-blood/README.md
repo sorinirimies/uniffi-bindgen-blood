@@ -4,6 +4,5 @@ Experimental and unpublished UniFFI 0.33 to Blood 0.0.23 binding generator.
 See the [workspace README](../../README.md) for supported signatures, safety
 limitations, commands, and verification status.
 
-The library API `generate_from_udl` returns the Blood source. For owned string or
-byte signatures, write `owned_copy_shim()` to `uniffi_blood_copy.c` and configure
+The library API `generate_from_udl` returns the Blood source. For owned string, byte or supported container signatures, write `owned_copy_shim()` to `uniffi_blood_copy.c` and configure
 it in the Blood package as described in the workspace README.

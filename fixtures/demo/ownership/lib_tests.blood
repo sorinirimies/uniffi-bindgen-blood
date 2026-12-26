@@ -72,3 +72,14 @@ test "panic error buffer is released" {
         assert(Probe.freed() == 1)
     }
 }
+
+test "regression container allocation failure frees earlier input" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let values = Vec.new<u32>(); values.push(42u32)
+        Probe.reset(2)
+        let result = try f_count_with_default(.Some(1u32), values)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 9)
+        assert(Probe.allocated() == 1 && Probe.freed() == 1)
+    }
+}

@@ -25,12 +25,37 @@ fn scalar(ty: &Type) -> Result<&'static str> {
 }
 
 fn ffi_scalar(ty: &Type) -> Result<&'static str> {
-    if matches!(ty, Type::String | Type::Bytes) {
+    if is_owned(ty) {
         Ok("RustBuffer")
     } else if matches!(ty, Type::Boolean) {
         Ok("i8")
     } else {
         scalar(ty)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Container {
+    OptionalU32,
+    SequenceU32,
+    OptionalSequenceU32,
+}
+
+impl Container {
+    fn name(self) -> &'static str {
+        match self {
+            Self::OptionalU32 => "optional_u32",
+            Self::SequenceU32 => "sequence_u32",
+            Self::OptionalSequenceU32 => "optional_sequence_u32",
+        }
+    }
+
+    fn blood_type(self) -> &'static str {
+        match self {
+            Self::OptionalU32 => "Option<u32>",
+            Self::SequenceU32 => "Vec<u32>",
+            Self::OptionalSequenceU32 => "Option<Vec<u32>>",
+        }
     }
 }
 
@@ -41,13 +66,32 @@ fn wrapper_scalar(ty: &Type) -> Result<&'static str> {
         Ok("Vec<u8>")
     } else if matches!(ty, Type::Boolean) {
         Ok("bool")
+    } else if let Some(kind) = container_kind(ty) {
+        Ok(kind.blood_type())
     } else {
         scalar(ty)
     }
 }
 
+fn container_kind(ty: &Type) -> Option<Container> {
+    match ty {
+        Type::Optional { inner_type } if **inner_type == Type::UInt32 => {
+            Some(Container::OptionalU32)
+        }
+        Type::Sequence { inner_type } if **inner_type == Type::UInt32 => {
+            Some(Container::SequenceU32)
+        }
+        Type::Optional { inner_type }
+            if container_kind(inner_type) == Some(Container::SequenceU32) =>
+        {
+            Some(Container::OptionalSequenceU32)
+        }
+        _ => None,
+    }
+}
+
 fn is_owned(ty: &Type) -> bool {
-    matches!(ty, Type::String | Type::Bytes)
+    matches!(ty, Type::String | Type::Bytes) || container_kind(ty).is_some()
 }
 
 pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
@@ -62,6 +106,9 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     let mut out = String::from(include_str!("runtime.blood"));
     if has_owned {
         out.push_str(include_str!("owned.blood"));
+    }
+    if component_has_containers(ci) {
+        out.push_str(include_str!("containers.blood"));
     }
     out.push_str("\npub extern service UniffiFfi {\n");
     for (index, function) in ci.function_definitions().iter().enumerate() {
@@ -187,13 +234,7 @@ fn render_wrapper(
         ci.uniffi_contract_version(),
         function.checksum()
     )?;
-    for (i, arg) in function.arguments().iter().enumerate() {
-        match arg.as_type() {
-            Type::String => writeln!(out, "    let encoded_{i} = std.bytes.of_str(a{i})")?,
-            Type::Bytes => writeln!(out, "    let encoded_{i} = encode_bytes(a{i}.view_of())?")?,
-            _ => {}
-        }
-    }
+    render_encoded_arguments(out, function)?;
     let mut allocated = Vec::new();
     for (i, arg) in function.arguments().iter().enumerate() {
         if is_owned(&arg.as_type()) {
@@ -222,6 +263,8 @@ fn render_wrapper(
             out.push_str("    decode_string(copy_owned(move value)?)?\n");
         } else if matches!(ty, Type::Bytes) {
             out.push_str("    decode_bytes(copy_owned(move value)?)?\n");
+        } else if let Some(kind) = container_kind(ty) {
+            writeln!(out, "    decode_{}(copy_owned(move value)?)?", kind.name())?;
         } else if matches!(ty, Type::Boolean) {
             out.push_str("    value != 0\n");
         } else {
@@ -232,10 +275,44 @@ fn render_wrapper(
     Ok(())
 }
 
+fn render_encoded_arguments(out: &mut String, function: &Function) -> Result<()> {
+    for (i, arg) in function.arguments().iter().enumerate() {
+        match arg.as_type() {
+            Type::String => writeln!(out, "    let encoded_{i} = std.bytes.of_str(a{i})")?,
+            Type::Bytes => writeln!(out, "    let encoded_{i} = encode_bytes(a{i}.view_of())?")?,
+            ty => {
+                if let Some(kind) = container_kind(&ty) {
+                    let propagate = if kind == Container::OptionalU32 {
+                        ""
+                    } else {
+                        "?"
+                    };
+                    writeln!(
+                        out,
+                        "    let encoded_{i} = encode_{}(a{i}){propagate}",
+                        kind.name()
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn component_has_owned(ci: &ComponentInterface) -> bool {
     ci.function_definitions().iter().any(|f| {
         f.arguments().iter().any(|a| is_owned(&a.as_type()))
             || f.return_type().is_some_and(is_owned)
+    })
+}
+
+fn component_has_containers(ci: &ComponentInterface) -> bool {
+    ci.function_definitions().iter().any(|f| {
+        f.arguments()
+            .iter()
+            .any(|a| container_kind(&a.as_type()).is_some())
+            || f.return_type()
+                .is_some_and(|ty| container_kind(ty).is_some())
     })
 }
 
@@ -346,8 +423,22 @@ mod tests {
     }
 
     #[test]
+    fn supported_nested_containers_use_owned_ffi_and_checked_decoders() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { u32? opt(u32? x); sequence<u32> seq(sequence<u32> x); sequence<u32>? nested(sequence<u32>? x); };",
+        )?;
+        assert!(out.contains("pub fn f_opt(a0: Option<u32>) -> Option<u32>"));
+        assert!(out.contains("pub fn f_seq(a0: Vec<u32>) -> Vec<u32>"));
+        assert!(out.contains("pub fn f_nested(a0: Option<Vec<u32>>) -> Option<Vec<u32>>"));
+        assert!(out.contains("decode_optional_sequence_u32(copy_owned(move value)?)?"));
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_type_fails_closed() {
         assert!(generate("namespace demo { sequence<string> greet(); };").is_err());
+        assert!(generate("namespace demo { sequence<i32> greet(); };").is_err());
+        assert!(generate("namespace demo { sequence<string>? greet(); };").is_err());
         assert!(generate("not valid udl").is_err());
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());

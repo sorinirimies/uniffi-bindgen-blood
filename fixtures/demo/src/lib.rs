@@ -66,3 +66,19 @@ fn combine_bytes(a: Vec<u8>, b: Vec<u8>, name: String) -> Vec<u8> {
 fn panic_bytes(_a: Vec<u8>, _b: Vec<u8>) -> Vec<u8> {
     panic!("bytes panic")
 }
+#[uniffi::export]
+fn echo_optional_u32(value: Option<u32>) -> Option<u32> {
+    value
+}
+#[uniffi::export]
+fn echo_sequence_u32(value: Vec<u32>) -> Vec<u32> {
+    value
+}
+#[uniffi::export]
+fn echo_optional_sequence_u32(value: Option<Vec<u32>>) -> Option<Vec<u32>> {
+    value
+}
+#[uniffi::export]
+fn count_with_default(value: Option<u32>, items: Vec<u32>) -> u32 {
+    value.unwrap_or(0) + items.len() as u32
+}

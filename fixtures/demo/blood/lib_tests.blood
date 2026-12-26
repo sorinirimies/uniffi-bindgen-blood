@@ -115,3 +115,48 @@ test "multiple mixed owned values and panic" {
         assert(error.code == 2)
     }
 }
+
+test "nested u32 containers roundtrip" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_echo_optional_u32(.None)? is .None)
+        assert(f_echo_optional_u32(.Some(4294967295u32))? is .Some(4294967295u32))
+        let empty = Vec.new<u32>()
+        assert(f_echo_sequence_u32(empty)?.len() == 0)
+        let values = Vec.new<u32>()
+        values.push(0u32); values.push(0x12345678u32); values.push(4294967295u32)
+        let returned = f_echo_sequence_u32(values)?
+        assert(returned.len() == 3)
+        assert(returned.view_of()[1] == 0x12345678u32)
+        assert(f_echo_optional_sequence_u32(.None)? is .None)
+        let nested = Vec.new<u32>()
+        nested.push(42u32)
+        let result = f_echo_optional_sequence_u32(.Some(nested))?
+        let .Some(inner) = result else { assert(false); return }
+        assert(inner.len() == 1 && inner.view_of()[0] == 42u32)
+    }
+}
+
+test "u32 container wire and malformed payloads" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+    assert(f_echo_optional_u32(.None)? is .None)
+    let opt = encode_optional_u32(.Some(0x12345678u32))
+    assert(opt.len() == 5 && opt.view_of()[0] == 1 && opt.view_of()[1] == 0x12 && opt.view_of()[4] == 0x78)
+    let list = Vec.new<u32>(); list.push(0x12345678u32)
+    let encoded = encode_sequence_u32(list)?
+    assert(encoded.len() == 8 && encoded.view_of()[3] == 1 && encoded.view_of()[4] == 0x12 && encoded.view_of()[7] == 0x78)
+    let invalid_tag = Vec.new<u8>(); invalid_tag.push(2u8)
+    assert((try decode_optional_u32(invalid_tag)).is_err())
+    let empty = Vec.new<u8>()
+    assert((try decode_optional_u32(empty)).is_err())
+    let truncated = Vec.new<u8>(); truncated.push(1u8); truncated.push(0u8)
+    assert((try decode_optional_u32(truncated)).is_err())
+    let negative = Vec.new<u8>(); negative.push(255u8); negative.push(255u8); negative.push(255u8); negative.push(255u8)
+    assert((try decode_sequence_u32(negative)).is_err())
+    let bad_seq = Vec.new<u8>(); bad_seq.push(127u8); bad_seq.push(255u8); bad_seq.push(255u8); bad_seq.push(255u8)
+    assert((try decode_sequence_u32(bad_seq)).is_err())
+    let trailing = Vec.new<u8>(); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(1u8)
+    assert((try decode_sequence_u32(trailing)).is_err())
+    let bad_nested = Vec.new<u8>(); bad_nested.push(1u8); bad_nested.push(0u8)
+    assert((try decode_optional_sequence_u32(bad_nested)).is_err())
+}
+}
