@@ -56,7 +56,7 @@ isolated temporary package and fresh `--db` (Blood stores bind to a checkout
 root), removes it on success and failure, and caches the Rust fixture under
 `target/blood-fixture`. GitHub, Gitea and Forgejo CI are configured to run
 `nu scripts/ci/blood_ci.nu`, which downloads and verifies the pinned official
-archive before executing it. GitHub CI passed for declared-error implementation commit `ad55dd3` (run 51989609427).
+archive before executing it. GitHub CI passed for concrete-object implementation commit `1be1e5f` (run 51991451753), including 29 main and 11 ownership tests.
 The object increment passed 29 linked and 11 ownership tests locally,
 also with Blood ASan. Gitea/Forgejo CI execution remains unverified. `cargo deny check` has failed on
 upstream RUSTSEC-2026-0374.
