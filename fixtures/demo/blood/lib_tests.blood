@@ -139,7 +139,7 @@ test "nested u32 containers roundtrip" {
 test "u32 container wire and malformed payloads" {
     provide { UniffiFfi, UniffiBloodCopy } {
     assert(f_echo_optional_u32(.None)? is .None)
-    let opt = encode_optional_u32(.Some(0x12345678u32))
+    let opt = encode_optional_u32(.Some(0x12345678u32))?
     assert(opt.len() == 5 && opt.view_of()[0] == 1 && opt.view_of()[1] == 0x12 && opt.view_of()[4] == 0x78)
     let list = Vec.new<u32>(); list.push(0x12345678u32)
     let encoded = encode_sequence_u32(list)?
@@ -159,4 +159,98 @@ test "u32 container wire and malformed payloads" {
     let bad_nested = Vec.new<u8>(); bad_nested.push(1u8); bad_nested.push(0u8)
     assert((try decode_optional_sequence_u32(bad_nested)).is_err())
 }
+}
+
+test "recursive containers with strings booleans and nested sequences" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let words = Vec.new<str>()
+        words.push(""); words.push("nul\0café 🦀")
+        let actual = f_echo_words(words)?
+        assert(actual.len() == 2 && actual.view_of()[1] == "nul\0café 🦀")
+        let wrapped = f_echo_optional_words(.Some(words))?
+        let .Some(wrapped_words) = wrapped else { assert(false); return }
+        assert(wrapped_words.len() == 2 && wrapped_words.view_of()[0] == "")
+        let flags = Vec.new<Option<bool>>()
+        flags.push(.None); flags.push(.Some(true)); flags.push(.Some(false))
+        let got = f_echo_optional_flags(flags)?
+        assert(got.len() == 3 && got.view_of()[0] is .None && got.view_of()[1] is .Some(true) && got.view_of()[2] is .Some(false))
+        let outer = Vec.new<Vec<u32>>()
+        let inner = Vec.new<u32>(); inner.push(42u32)
+        outer.push(inner); outer.push(Vec.new<u32>())
+        let got = f_echo_nested_u32(outer)?
+        assert(got.len() == 2 && got.view_of()[0].view_of()[0] == 42 && got.view_of()[1].len() == 0)
+        let data = Vec.new<u8>(); data.push(0u8); data.push(255u8)
+        let result = f_echo_optional_bytes(.Some(data))?
+        let .Some(result_bytes) = result else { assert(false); return }
+        assert(result_bytes.len() == 2 && result_bytes.view_of()[1] == 255)
+    }
+}
+
+test "nested unsigned and byte values" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_echo_u8(.Some(255u8))? is .Some(255u8))
+        assert(f_echo_u8(.None)? is .None)
+        let small = Vec.new<u16>(); small.push(0u16); small.push(65535u16)
+        let small_out = f_echo_u16(small)?
+        assert(small_out.len() == 2 && small_out.view_of()[1] == 65535u16)
+        let wide = Vec.new<u64>(); wide.push(0u64); wide.push(18446744073709551615u64)
+        let wide_out = f_echo_u64(wide)?
+        assert(wide_out.len() == 2 && wide_out.view_of()[1] == 18446744073709551615u64)
+        let chunks = Vec.new<Vec<u8>>()
+        let chunk = Vec.new<u8>(); chunk.push(0u8); chunk.push(255u8)
+        chunks.push(chunk); chunks.push(Vec.new<u8>())
+        let got = f_echo_chunks(chunks)?
+        assert(got.len() == 2 && got.view_of()[0].view_of()[1] == 255 && got.view_of()[1].len() == 0)
+    }
+}
+
+test "recursive decoder rejects malformed values" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_echo_u8(.None)? is .None)
+        // Vec<Option<bool>>: valid count with invalid option and bool tags.
+        let bad_option = Vec.new<u8>()
+        bad_option.push(0u8); bad_option.push(0u8); bad_option.push(0u8); bad_option.push(1u8); bad_option.push(2u8)
+        assert((try decode_sequence_optional_bool(bad_option)).is_err())
+        let bad_bool = Vec.new<u8>()
+        bad_bool.push(0u8); bad_bool.push(0u8); bad_bool.push(0u8); bad_bool.push(1u8); bad_bool.push(1u8); bad_bool.push(2u8)
+        assert((try decode_sequence_optional_bool(bad_bool)).is_err())
+        // Two declared strings but too few bytes to contain their length prefixes.
+        let huge_count = Vec.new<u8>()
+        huge_count.push(0u8); huge_count.push(0u8); huge_count.push(0u8); huge_count.push(2u8)
+        huge_count.push(0u8); huge_count.push(0u8); huge_count.push(0u8); huge_count.push(0u8)
+        assert((try decode_sequence_string(huge_count)).is_err())
+        let bad_utf8 = Vec.new<u8>()
+        bad_utf8.push(0u8); bad_utf8.push(0u8); bad_utf8.push(0u8); bad_utf8.push(1u8)
+        bad_utf8.push(0u8); bad_utf8.push(0u8); bad_utf8.push(0u8); bad_utf8.push(1u8); bad_utf8.push(255u8)
+        assert((try decode_sequence_string(bad_utf8)).is_err())
+        // A failure after a successfully decoded owned element must be safe too.
+        let partial = Vec.new<u8>()
+        partial.push(0u8); partial.push(0u8); partial.push(0u8); partial.push(2u8)
+        partial.push(0u8); partial.push(0u8); partial.push(0u8); partial.push(1u8); partial.push(97u8)
+        partial.push(0u8); partial.push(0u8); partial.push(0u8); partial.push(1u8); partial.push(255u8)
+        assert((try decode_sequence_string(partial)).is_err())
+        let trailing = Vec.new<u8>()
+        trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8)
+        assert((try decode_sequence_string(trailing)).is_err())
+        // A legal outer count does not excuse a truncated inner sequence.
+        let truncated = Vec.new<u8>()
+        truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+        truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+        assert((try decode_sequence_sequence_u32(truncated)).is_err())
+    }
+}
+
+test "deep recursive values and none" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let values = Vec.new<Option<Vec<str>>>()
+        let words = Vec.new<str>(); words.push("é"); words.push("")
+        values.push(.None); values.push(.Some(words))
+        let got = f_echo_deep(values)?
+        assert(got.len() == 2 && got.view_of()[0] is .None)
+        let .Some(inner) = got.view_of()[1] else { assert(false); return }
+        assert(inner.len() == 2 && inner.view_of()[0] == "é")
+        assert(f_echo_double_optional(.None)? is .None)
+        assert(f_echo_double_optional(.Some(.None))? is .Some(.None))
+        assert(f_echo_double_optional(.Some(.Some(18446744073709551615u64)))? is .Some(.Some(18446744073709551615u64)))
+    }
 }

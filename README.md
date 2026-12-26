@@ -8,12 +8,14 @@ production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
 
 One UniFFI component containing synchronous standalone functions with `bool`,
 `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, owned `String`, owned `Vec<u8>`
-(UniFFI `bytes`), `Option<u32>`, `Vec<u32>` and `Option<Vec<u32>>`, and `void`
-in their signatures. The three container shapes are the **only** supported
-container types; other element types and nesting are rejected. Blood wrappers use
-`str` and `Vec<u8>` for strings and bytes. Booleans lower to UniFFI's `i8` ABI.
-Borrowed bytes, other containers, records, enums, objects, callbacks, declared errors,
-async functions and multiple components are rejected rather than generated.
+(UniFFI `bytes`), and `void` in their signatures. Nested `Option` and `Vec`
+values are generated recursively when their leaf is `bool`, an unsigned
+integer, `String`, or `bytes`. Nested signed integers and floats, maps, records,
+enums, objects, callbacks, declared errors, async functions and multiple
+components are rejected. Only representative nested shapes have been linked
+tested; support does not establish that every nesting depth works in Blood
+0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
+lower to UniFFI's `i8` ABI. Borrowed bytes are not supported.
 
 Wrappers named `f_<rust_name>` require `UniffiFfi`; wrappers with owned string,
 byte or supported container arguments or results also require `UniffiBloodCopy`.
@@ -22,10 +24,10 @@ They fail with `UniffiError`:
 invalid UTF-8 or an oversized byte vector; other values are UniFFI call status
 codes. Rust panic messages are discarded, and the error buffer is freed. Owned
 byte vectors use UniFFI's signed, big-endian 32-bit length followed by bytes;
-top-level strings use raw UTF-8. Options use a 0/1 tag and `Vec<u32>` uses a
-signed big-endian 32-bit count followed by big-endian 32-bit elements. Decoding
-checks the tag, count, truncation and trailing bytes before allocating elements;
-the count is bounded by the size of the received buffer. Inputs are copied into
+top-level strings use raw UTF-8. Nested strings and bytes have signed big-endian 32-bit lengths; options use a
+0/1 tag and sequences a signed big-endian 32-bit count. Decoding checks tags,
+counts, truncation and trailing bytes, bounding sequence counts by the minimum
+encoded element size and remaining buffer before allocating elements. Inputs are copied into
 Rust-allocated buffers;
 results are copied into Blood-owned values and freed through the component's
 Rust allocator. If a later allocation fails, previously allocated inputs are
@@ -89,19 +91,19 @@ same fixture on Linux x86-64 using `nu scripts/ci/blood_ci.nu`. The script
 fetches the official 0.0.23 archive, checks the committed SHA-256 before
 extracting, and removes the compiler afterwards. CI runners need Linux x86-64,
 network access and Clang 16+; unsupported runners fail rather than skip. The
-workflow passed on GitHub for commit `0ca813a`, including nine main and
-four ownership-probe linked tests. The new container tests passed locally
-(eleven main and five ownership-probe tests); their CI run is not yet verified.
+workflow passed on GitHub for commit `88a0be7`, including eleven main and five
+ownership-probe linked tests. Recursive container tests passed locally (fifteen
+main and five ownership-probe tests); their CI run is not yet verified.
 Gitea and Forgejo execution has not yet been verified.
 
 The linked fixture exercises scalar boundaries, booleans, empty and Unicode
 strings (including NUL), empty and arbitrary bytes, multiple owned inputs and
-Rust panics, and the three supported u32 container shapes. Golden and negative
+Rust panics, and recursive representative unsigned, boolean, string and byte containers. Golden and negative
 tests cover wire prefixes, truncated, negative and trailing lengths, invalid
 option tags and invalid UTF-8. A separate linked fixture
 intercepts real Rust allocator/free calls to verify cleanup on the second and
 third allocation failures and that copied, malformed and panic buffers are freed.
-The earlier nine main and four ownership-probe linked tests also passed with Blood's
+Fifteen main and five ownership-probe linked tests also passed with Blood's
 `--asan` mode on Linux x86-64; this is not a leak proof for uninstrumented Rust
 internals.
 Local Blood tests were run on Linux x86-64; other ABIs and fetched-package
@@ -121,11 +123,12 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 
 - Make the ABI representation portable and verify it on every supported target.
 - Resolve the upstream `basic-toml` advisory before publishing.
-- Generalize container codecs beyond the three u32 shapes; add records and typed errors,
-  with linked and malformed-wire tests for each type.
+- Add nested signed and floating-point codecs, maps, records and typed errors,
+  with linked and malformed-wire tests for each type. Verify deeper container
+  ownership and independent package consumption with Blood 0.0.23.
 - Verify strings and bytes in a separately consumed Blood package and on another ABI;
   use allocator instrumentation and ASan beyond the existing Linux fixture.
 - Add objects, callbacks, async and multiple components with explicit lifetime
   and thread-safety tests.
 - Run an upstream UniFFI fixture suite; the pinned CI fixture currently covers
-  only scalars, owned strings/bytes and three u32 container shapes on Linux x86-64.
+  only scalars, owned strings/bytes and representative recursive containers on Linux x86-64.

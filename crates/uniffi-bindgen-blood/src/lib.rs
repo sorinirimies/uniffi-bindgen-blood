@@ -1,7 +1,8 @@
 //! Experimental Blood bindings generator for UniFFI 0.33.
-//! Only synchronous scalar and owned string/byte signatures are supported.
+//! Supports synchronous scalar, owned string/byte, and limited recursive container signatures.
 mod bindgen;
 mod codegen;
+mod container_codegen;
 use anyhow::{Result, bail};
 use camino::Utf8PathBuf;
 use clap::Parser;

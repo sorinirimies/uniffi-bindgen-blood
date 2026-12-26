@@ -1,5 +1,6 @@
-//! Narrow Blood backend for scalar and owned byte/string functions.
+//! Narrow Blood backend for scalars, owned values, and supported containers.
 use crate::bindgen::{BindingGenerator, GenerationSettings};
+use crate::container_codegen as containers;
 use anyhow::{Result, bail, ensure};
 use std::fmt::Write as _;
 use uniffi_bindgen::interface::{AsType, FfiType, Function, Type};
@@ -34,64 +35,22 @@ fn ffi_scalar(ty: &Type) -> Result<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Container {
-    OptionalU32,
-    SequenceU32,
-    OptionalSequenceU32,
-}
-
-impl Container {
-    fn name(self) -> &'static str {
-        match self {
-            Self::OptionalU32 => "optional_u32",
-            Self::SequenceU32 => "sequence_u32",
-            Self::OptionalSequenceU32 => "optional_sequence_u32",
-        }
-    }
-
-    fn blood_type(self) -> &'static str {
-        match self {
-            Self::OptionalU32 => "Option<u32>",
-            Self::SequenceU32 => "Vec<u32>",
-            Self::OptionalSequenceU32 => "Option<Vec<u32>>",
-        }
-    }
-}
-
-fn wrapper_scalar(ty: &Type) -> Result<&'static str> {
+fn wrapper_scalar(ty: &Type) -> Result<String> {
     if matches!(ty, Type::String) {
-        Ok("str")
+        Ok("str".into())
     } else if matches!(ty, Type::Bytes) {
-        Ok("Vec<u8>")
+        Ok("Vec<u8>".into())
     } else if matches!(ty, Type::Boolean) {
-        Ok("bool")
-    } else if let Some(kind) = container_kind(ty) {
-        Ok(kind.blood_type())
+        Ok("bool".into())
+    } else if containers::is_container(ty) {
+        containers::blood_type(ty)
     } else {
-        scalar(ty)
-    }
-}
-
-fn container_kind(ty: &Type) -> Option<Container> {
-    match ty {
-        Type::Optional { inner_type } if **inner_type == Type::UInt32 => {
-            Some(Container::OptionalU32)
-        }
-        Type::Sequence { inner_type } if **inner_type == Type::UInt32 => {
-            Some(Container::SequenceU32)
-        }
-        Type::Optional { inner_type }
-            if container_kind(inner_type) == Some(Container::SequenceU32) =>
-        {
-            Some(Container::OptionalSequenceU32)
-        }
-        _ => None,
+        Ok(scalar(ty)?.into())
     }
 }
 
 fn is_owned(ty: &Type) -> bool {
-    matches!(ty, Type::String | Type::Bytes) || container_kind(ty).is_some()
+    matches!(ty, Type::String | Type::Bytes) || containers::is_container(ty)
 }
 
 pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
@@ -109,6 +68,13 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     }
     if component_has_containers(ci) {
         out.push_str(include_str!("containers.blood"));
+        let types = ci.function_definitions().iter().flat_map(|f| {
+            f.arguments()
+                .into_iter()
+                .map(|arg| arg.as_type())
+                .chain(f.return_type().cloned())
+        });
+        out.push_str(&containers::render(types)?);
     }
     out.push_str("\npub extern service UniffiFfi {\n");
     for (index, function) in ci.function_definitions().iter().enumerate() {
@@ -214,7 +180,9 @@ fn render_wrapper(
     }
     let ret_type = function.return_type();
     let ret = ret_type.map(wrapper_scalar).transpose()?;
-    let result = ret.map_or_else(String::new, |s| format!(" -> {s}"));
+    let result = ret
+        .as_ref()
+        .map_or_else(String::new, |s| format!(" -> {s}"));
     let function_owned = function.arguments().iter().any(|a| is_owned(&a.as_type()))
         || ret_type.is_some_and(is_owned);
     let services = if function_owned {
@@ -263,8 +231,12 @@ fn render_wrapper(
             out.push_str("    decode_string(copy_owned(move value)?)?\n");
         } else if matches!(ty, Type::Bytes) {
             out.push_str("    decode_bytes(copy_owned(move value)?)?\n");
-        } else if let Some(kind) = container_kind(ty) {
-            writeln!(out, "    decode_{}(copy_owned(move value)?)?", kind.name())?;
+        } else if containers::is_container(ty) {
+            writeln!(
+                out,
+                "    decode_{}(copy_owned(move value)?)?",
+                containers::name(ty)?
+            )?;
         } else if matches!(ty, Type::Boolean) {
             out.push_str("    value != 0\n");
         } else {
@@ -281,16 +253,11 @@ fn render_encoded_arguments(out: &mut String, function: &Function) -> Result<()>
             Type::String => writeln!(out, "    let encoded_{i} = std.bytes.of_str(a{i})")?,
             Type::Bytes => writeln!(out, "    let encoded_{i} = encode_bytes(a{i}.view_of())?")?,
             ty => {
-                if let Some(kind) = container_kind(&ty) {
-                    let propagate = if kind == Container::OptionalU32 {
-                        ""
-                    } else {
-                        "?"
-                    };
+                if containers::is_container(&ty) {
                     writeln!(
                         out,
-                        "    let encoded_{i} = encode_{}(a{i}){propagate}",
-                        kind.name()
+                        "    let encoded_{i} = encode_{}(a{i})?",
+                        containers::name(&ty)?
                     )?;
                 }
             }
@@ -310,9 +277,8 @@ fn component_has_containers(ci: &ComponentInterface) -> bool {
     ci.function_definitions().iter().any(|f| {
         f.arguments()
             .iter()
-            .any(|a| container_kind(&a.as_type()).is_some())
-            || f.return_type()
-                .is_some_and(|ty| container_kind(ty).is_some())
+            .any(|a| containers::is_container(&a.as_type()))
+            || f.return_type().is_some_and(containers::is_container)
     })
 }
 
@@ -435,10 +401,21 @@ mod tests {
     }
 
     #[test]
+    fn recursive_codec_generation_is_deduplicated_and_checked() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { sequence<string> words(sequence<string> a); sequence<string>? maybe(sequence<string>? a); sequence<boolean?> flags(sequence<boolean?> a); };",
+        )?;
+        assert_eq!(out.matches("priv fn read_string(").count(), 1);
+        assert!(out.contains("pub fn f_maybe(a0: Option<Vec<str>>) -> Option<Vec<str>>"));
+        assert!(out.contains("pub fn f_flags(a0: Vec<Option<bool>>) -> Vec<Option<bool>>"));
+        assert!(out.contains("if offset != view.len"));
+        assert!(out.contains("count > (bytes.len - offset) / 4u64"));
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_type_fails_closed() {
-        assert!(generate("namespace demo { sequence<string> greet(); };").is_err());
         assert!(generate("namespace demo { sequence<i32> greet(); };").is_err());
-        assert!(generate("namespace demo { sequence<string>? greet(); };").is_err());
         assert!(generate("not valid udl").is_err());
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());

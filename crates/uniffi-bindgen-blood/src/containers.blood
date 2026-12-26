@@ -1,72 +1,36 @@
-// UniFFI 0.33: optional tag 0/1; sequence signed i32 count and BE u32 items.
-priv fn write_u32(mut out: Vec<u8>, value: u32) {
+// UniFFI 0.33 nested values use big-endian integers and signed i32 lengths.
+priv fn write_wire_u32(mut out: Vec<u8>, value: u32) {
     out.push((value >> 24).to_u8())
     out.push((value >> 16).to_u8())
     out.push((value >> 8).to_u8())
     out.push(value.to_u8())
 }
 
-priv fn read_u32(bytes: [u8], offset: u64) -> u32 {
-    (bytes[offset].to_u32() << 24) | (bytes[offset + 1].to_u32() << 16) | (bytes[offset + 2].to_u32() << 8) | bytes[offset + 3].to_u32()
+priv fn read_wire_byte(bytes: [u8], mut offset: u64) -> u8 fails { UniffiError } {
+    if offset >= bytes.len { fail UniffiError { code: -2 } }
+    let value = bytes[offset]
+    offset = offset + 1
+    value
 }
 
-priv fn encode_optional_u32(value: Option<u32>) -> Vec<u8> {
+priv fn read_wire_u32(bytes: [u8], mut offset: u64) -> u32 fails { UniffiError } {
+    if bytes.len - offset < 4 { fail UniffiError { code: -2 } }
+    let value = (bytes[offset].to_u32() << 24) | (bytes[offset + 1].to_u32() << 16) | (bytes[offset + 2].to_u32() << 8) | bytes[offset + 3].to_u32()
+    offset = offset + 4
+    value
+}
+
+priv fn write_wire_bytes(mut out: Vec<u8>, bytes: [u8]) fails { UniffiError } {
+    if bytes.len > 2147483647u64 { fail UniffiError { code: -2 } }
+    write_wire_u32(mut out, bytes.len.to_u32())
+    for i in 0..bytes.len { out.push(bytes[i]) }
+}
+
+priv fn read_wire_bytes(bytes: [u8], mut offset: u64) -> Vec<u8> fails { UniffiError } {
+    let count = read_wire_u32(bytes, mut offset)?.to_u64()
+    if count > 2147483647u64 || count > bytes.len - offset { fail UniffiError { code: -2 } }
     let out = Vec.new<u8>()
-    match value {
-        .None => out.push(0u8),
-        .Some(v) => { out.push(1u8); write_u32(mut out, v) },
-    }
+    for i in 0..count { out.push(bytes[offset + i]) }
+    offset = offset + count
     out
-}
-
-priv fn decode_optional_u32(bytes: Vec<u8>) -> Option<u32> fails { UniffiError } {
-    let view = bytes.view_of()
-    if view.len == 1 && view[0] == 0 { return .None }
-    if view.len == 5 && view[0] == 1 { return .Some(read_u32(view, 1)) }
-    fail UniffiError { code: -2 }
-}
-
-priv fn encode_sequence_u32(value: Vec<u32>) -> Vec<u8> fails { UniffiError } {
-    let view = value.view_of()
-    if view.len > 2147483647u64 { fail UniffiError { code: -2 } }
-    let out = Vec.new<u8>()
-    write_u32(mut out, view.len.to_u32())
-    for i in 0..view.len { write_u32(mut out, view[i]) }
-    out
-}
-
-priv fn decode_sequence_u32_view(view: [u8]) -> Vec<u32> fails { UniffiError } {
-    if view.len < 4 { fail UniffiError { code: -2 } }
-    let count = read_u32(view, 0).to_u64()
-    if count > 2147483647u64 || count != (view.len - 4) / 4 || (view.len - 4) % 4 != 0 {
-        fail UniffiError { code: -2 }
-    }
-    let out = Vec.new<u32>()
-    for i in 0..count { out.push(read_u32(view, 4 + i * 4)) }
-    out
-}
-
-priv fn decode_sequence_u32(bytes: Vec<u8>) -> Vec<u32> fails { UniffiError } {
-    decode_sequence_u32_view(bytes.view_of())?
-}
-
-priv fn encode_optional_sequence_u32(value: Option<Vec<u32>>) -> Vec<u8> fails { UniffiError } {
-    let out = Vec.new<u8>()
-    match value {
-        .None => out.push(0u8),
-        .Some(v) => {
-            out.push(1u8)
-            let inner = encode_sequence_u32(v)?
-            let view = inner.view_of()
-            for i in 0..view.len { out.push(view[i]) }
-        },
-    }
-    out
-}
-
-priv fn decode_optional_sequence_u32(bytes: Vec<u8>) -> Option<Vec<u32>> fails { UniffiError } {
-    let view = bytes.view_of()
-    if view.len == 1 && view[0] == 0 { return .None }
-    if view.len < 1 || view[0] != 1 { fail UniffiError { code: -2 } }
-    .Some(decode_sequence_u32_view(view[1..view.len])?)
 }

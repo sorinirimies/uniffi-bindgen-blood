@@ -82,3 +82,25 @@ fn echo_optional_sequence_u32(value: Option<Vec<u32>>) -> Option<Vec<u32>> {
 fn count_with_default(value: Option<u32>, items: Vec<u32>) -> u32 {
     value.unwrap_or(0) + items.len() as u32
 }
+#[uniffi::export]
+fn echo_words(value: Vec<String>) -> Vec<String> { value }
+#[uniffi::export]
+fn echo_optional_words(value: Option<Vec<String>>) -> Option<Vec<String>> { value }
+#[uniffi::export]
+fn echo_optional_flags(value: Vec<Option<bool>>) -> Vec<Option<bool>> { value }
+#[uniffi::export]
+fn echo_nested_u32(value: Vec<Vec<u32>>) -> Vec<Vec<u32>> { value }
+#[uniffi::export]
+fn echo_optional_bytes(value: Option<Vec<u8>>) -> Option<Vec<u8>> { value }
+#[uniffi::export]
+fn echo_u8(value: Option<u8>) -> Option<u8> { value }
+#[uniffi::export]
+fn echo_u16(value: Vec<u16>) -> Vec<u16> { value }
+#[uniffi::export]
+fn echo_u64(value: Vec<u64>) -> Vec<u64> { value }
+#[uniffi::export]
+fn echo_chunks(value: Vec<Vec<u8>>) -> Vec<Vec<u8>> { value }
+#[uniffi::export]
+fn echo_deep(value: Vec<Option<Vec<String>>>) -> Vec<Option<Vec<String>>> { value }
+#[uniffi::export]
+fn echo_double_optional(value: Option<Option<u64>>) -> Option<Option<u64>> { value }
