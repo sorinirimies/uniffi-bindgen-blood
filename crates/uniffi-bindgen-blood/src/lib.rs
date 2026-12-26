@@ -1,0 +1,49 @@
+//! Experimental Blood bindings generator for UniFFI 0.33.
+//! Only a restricted primitive ABI subset is supported.
+mod bindgen;
+mod codegen;
+use anyhow::{Result, bail};
+use camino::Utf8PathBuf;
+use clap::Parser;
+
+/// Generate Blood declarations for a UniFFI library or UDL file.
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    /// A library containing UniFFI metadata, or a UDL file.
+    source: Utf8PathBuf,
+    /// Directory in which generated Blood sources are written.
+    #[arg(short, long)]
+    out_dir: Utf8PathBuf,
+    /// Limit output to the named Rust crate.
+    #[arg(long = "crate")]
+    crate_name: Option<String>,
+}
+
+/// Run the command-line generator.
+pub fn run() -> Result<()> {
+    let cli = Cli::parse();
+    if cli.source.extension() != Some("udl") && !uniffi_bindgen::is_cdylib(&cli.source) {
+        bail!("source must be a UniFFI library or UDL file");
+    }
+    bindgen::generate(
+        &codegen::Generator,
+        &bindgen::GenerateRequest {
+            source: &cli.source,
+            out_dir: &cli.out_dir,
+            config: None,
+            crate_filter: cli.crate_name.as_deref(),
+            metadata_no_deps: false,
+        },
+    )
+}
+
+/// Generate Blood source from a UniFFI UDL definition.
+///
+/// # Errors
+/// Returns an error if the UDL is invalid or uses unsupported constructs.
+pub fn generate_from_udl(udl: &str, crate_name: &str) -> Result<String> {
+    let mut ci = uniffi_bindgen::ComponentInterface::from_webidl(udl, crate_name)?;
+    ci.derive_ffi_funcs()?;
+    codegen::render(&ci)
+}

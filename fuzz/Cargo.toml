@@ -1,0 +1,22 @@
+[package]
+name = "uniffi-bindgen-blood-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+uniffi-bindgen-blood = { path = "../crates/uniffi-bindgen-blood" }
+
+# Not part of the main workspace (needs nightly).
+[workspace]
+
+[[bin]]
+name = "udl"
+path = "fuzz_targets/udl.rs"
+test = false
+doc = false
+bench = false

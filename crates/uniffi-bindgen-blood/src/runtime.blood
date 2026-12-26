@@ -1,0 +1,17 @@
+// Blood 0.0.23: flat u64 for C pointer fields, supported only on 64-bit targets.
+@repr(C)
+pub struct RustBuffer {
+    pub capacity: u64
+    pub len: u64
+    pub data: u64
+}
+@repr(C)
+pub struct RustCallStatus {
+    pub code: i8
+    pub error_buf: RustBuffer
+}
+@derive(Copy, Show)
+pub struct UniffiError { pub code: i8 }
+priv fn empty_status() -> RustCallStatus {
+    RustCallStatus { code: 0, error_buf: RustBuffer { capacity: 0, len: 0, data: 0 } }
+}

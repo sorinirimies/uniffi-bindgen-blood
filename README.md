@@ -1,0 +1,67 @@
+# uniffi-bindgen-blood (experimental)
+
+A **partial, unpublished prototype** of a Blood binding generator for UniFFI 0.33.
+It is not comparable in coverage to `uniffi-bindgen-zig` and is not ready for
+production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
+
+## Supported today
+
+One UniFFI component containing synchronous standalone functions with only
+`u8`–`u64`, `i8`–`i64`, `f32`, `f64`, and `void` in their signatures. The
+prototype rejects unsupported types, declared errors, async functions, records,
+enums, objects, callbacks and multiple components; this includes strings,
+bytes, booleans and containers. It emits `f_<rust_name>` functions requiring
+`UniffiFfi`, with `UniffiError` on mismatch or a Rust call failure. Error code
+`-1` means contract/checksum or pointer-width mismatch; other codes are UniFFI
+status codes. Rust panic messages are discarded, and the error buffer is freed.
+
+This targets **64-bit only**. Blood 0.0.23 rejects nullable pointers in a
+reached nested FFI struct, so the generated `RustBuffer` uses a `u64` to carry
+the pointer without dereferencing it. Calls check pointer width before entering
+Rust. This representation has only been linked and exercised on Linux x86-64;
+other 64-bit ABIs remain unverified. The public `UniffiFfi` service is a raw
+FFI seam; callers must use the wrappers, not invoke it directly.
+
+## Build and generate
+
+```text
+cargo build
+cargo run -- path/to/libexample.so --out-dir path/to/blood/package
+```
+
+A `.udl` source is also accepted when UniFFI can find its owning Cargo crate.
+Use `--crate NAME` to select one crate from a library. Generated functions use
+Blood's FFI service; the consuming `package.blood` must list the generated
+symbols under `ffi.symbols` and configure the native library in `Ffi.linux`,
+`Ffi.macos` or `Ffi.windows`. See the [Blood FFI guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/ffi.md).
+
+## Verification
+
+`just check-all` runs the Rust and Nushell gate. The fixture in `fixtures/demo`
+contains a real Rust UniFFI cdylib and Blood tests. On Linux x86-64, with Blood
+0.0.23 on PATH and Clang 16+, from the repository root:
+
+```text
+cargo build --manifest-path fixtures/demo/Cargo.toml --locked
+cargo run -- fixtures/demo/target/debug/libdemo.so --out-dir fixtures/demo/blood
+cp fixtures/demo/target/debug/libdemo.so fixtures/demo/blood/vendor/
+cd fixtures/demo/blood
+LD_LIBRARY_PATH="$PWD/vendor" blood test
+blood check
+blood lint
+```
+
+The fixture's vendor directory must exist. The two tests exercise addition and
+Rust panic translation. They do not establish ABI correctness on other targets,
+or cover all possible numeric signatures. The Rust tests cover code generation,
+unsupported definitions and an empty namespace. `cargo deny check` currently
+fails for `RUSTSEC-2026-0374`: `basic-toml` is unmaintained and is a required
+transitive dependency of UniFFI's Askama backend; no suppression is included.
+
+## Roadmap
+
+- Make the ABI representation portable and verify it on every supported target.
+- Add strings, buffers, errors, records, objects, callbacks, async and multiple
+  components with real linked tests and precise ownership semantics.
+- Resolve the upstream `basic-toml` advisory before publishing.
+- Run an upstream UniFFI fixture suite and add repeatable Blood fixture checks to CI.

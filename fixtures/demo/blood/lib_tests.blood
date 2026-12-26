@@ -1,0 +1,15 @@
+test "add" {
+    provide { UniffiFfi } {
+        assert(f_add(4, 5)? == 9)
+    }
+}
+test "panic" {
+    provide { UniffiFfi } {
+        let result = try f_panic_test()
+        let .Err(error) = result else {
+            assert(false)
+            return
+        }
+        assert(error.code == 2)
+    }
+}
