@@ -249,6 +249,11 @@ impl Counter {
         if fail { Err(FlatProblem::Missing) } else { Ok(self.value) }
     }
     fn explode(&self) { panic!("object panic") }
+    async fn async_value(&self, label: String) -> String { format!("{label}{}", self.value) }
+    async fn async_duplicate(self: std::sync::Arc<Self>) -> std::sync::Arc<Self> { self }
+    async fn async_checked(&self, fail: bool) -> Result<u32, FlatProblem> {
+        if fail { Err(FlatProblem::Missing) } else { Ok(self.value) }
+    }
 }
 #[uniffi::export]
 fn object_value(value: std::sync::Arc<Counter>) -> u32 { value.value }
@@ -327,3 +332,31 @@ async fn async_flat_error(which: u8) -> Result<u32, FlatProblem> {
     let _drop = AsyncDrop;
     flat_failure(which)
 }
+#[uniffi::export]
+async fn async_echo_bytes(value: Vec<u8>) -> Vec<u8> { value }
+#[uniffi::export]
+async fn async_echo_person(value: Person) -> Person { value }
+#[uniffi::export]
+async fn async_echo_message(value: Message) -> Message { value }
+#[uniffi::export]
+async fn async_echo_map(value: std::collections::HashMap<String, Vec<String>>) -> std::collections::HashMap<String, Vec<String>> { value }
+#[uniffi::export]
+async fn async_flip(value: bool) -> bool { !value }
+#[uniffi::export]
+async fn async_i8(value: i8) -> i8 { value }
+#[uniffi::export]
+async fn async_u16(value: u16) -> u16 { value }
+#[uniffi::export]
+async fn async_i16(value: i16) -> i16 { value }
+#[uniffi::export]
+async fn async_i32(value: i32) -> i32 { value }
+#[uniffi::export]
+async fn async_u64(value: u64) -> u64 { value }
+#[uniffi::export]
+async fn async_i64(value: i64) -> i64 { value }
+#[uniffi::export]
+async fn async_f32(value: f32) -> f32 { value }
+#[uniffi::export]
+async fn async_f64(value: f64) -> f64 { value }
+#[uniffi::export]
+async fn async_object(value: std::sync::Arc<Counter>) -> std::sync::Arc<Counter> { value }

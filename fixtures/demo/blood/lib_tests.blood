@@ -580,6 +580,62 @@ test "object clone method inputs results failures and drop lifecycle" {
     }
 }
 
+test "async object receiver and returned handles preserve ownership" {
+    provide { UniffiFfi, UniffiBloodAsync, UniffiBloodCopy } {
+        let before = f_object_drop_count()?
+        if true {
+            let obj = f_Counter_checked_new(42)?
+            defer close_counter_quiet(move obj)
+            let returned = f_async_object(obj)?
+            defer close_counter_quiet(move returned)
+            let duplicate = f_Counter_async_duplicate(returned)?
+            defer close_counter_quiet(move duplicate)
+            assert(f_Counter_async_value(duplicate, "value=")? == "value=42")
+            assert(f_Counter_async_checked(obj, false)? == 42)
+            let failed = try { f_Counter_async_checked(obj, true)?; false } catch {
+                Error_FlatProblem { .. } => true
+                UniffiError { .. } => false
+            }
+            assert(failed && f_Counter_value(obj)? == 42)
+            assert(f_object_drop_count()? == before)
+        }
+        assert(f_object_drop_count()? == before + 1)
+    }
+}
+
+test "async scalar ABI preserves widths and float bits" {
+    provide { UniffiFfi, UniffiBloodAsync } {
+        assert(f_async_flip(false)? && !f_async_flip(true)?)
+        assert(f_async_i8(-128i8)? == -128i8)
+        assert(f_async_u16(65535u16)? == 65535u16)
+        assert(f_async_i16(-32768i16)? == -32768i16)
+        assert(f_async_i32(-2147483648i32)? == -2147483648i32)
+        assert(f_async_u64(18446744073709551615u64)? == 18446744073709551615u64)
+        assert(f_async_i64(-9223372036854775807i64)? == -9223372036854775807i64)
+        assert(f_async_f32(std.f32.from_bits(0x80000000u32))?.to_bits() == 0x80000000u32)
+        assert(f_async_f64(std.f64.from_bits(0x7ff8000000000042u64))?.to_bits() == 0x7ff8000000000042u64)
+    }
+}
+
+test "async structured values use the synchronous codecs" {
+    provide { UniffiFfi, UniffiBloodAsync, UniffiBloodCopy } {
+        let bytes = Vec.new<u8>(); bytes.push(0u8); bytes.push(255u8)
+        let output = f_async_echo_bytes(bytes)?
+        assert(output.len() == 2 && output.view_of()[0] == 0 && output.view_of()[1] == 255)
+        let flags = Vec.new<bool>(); flags.push(true)
+        let address = Record_Address { f_city: "東京", f_postcode: 42u32 }
+        let person = f_async_echo_person(Record_Person { f_name: "Alice", f_address: address, f_flags: flags, f_note: .Some("note"), f_payload: bytes })?
+        assert(person.f_name == "Alice" && person.f_address.f_city == "東京" && person.f_address.f_postcode == 42)
+        assert(person.f_flags.view_of()[0] && person.f_payload.view_of()[1] == 255)
+        let names = Vec.new<str>(); names.push("é\0")
+        let map = Map.new<str, Vec<str>>(); map.insert("names", names)
+        let result = f_async_echo_map(map)?
+        assert(result.len() == 1 && result.values_view()[0].view_of()[0] == "é\0")
+        let msg = f_async_echo_message(Enum_Message.V_Tuple { f_0: "owned", f_1: 255u8 })?
+        match msg { .V_Tuple { f_0: text, f_1: byte } => { assert(text == "owned"); assert(byte == 255) }, _ => assert(false) }
+    }
+}
+
 test "async immediate worker and void futures" {
     provide { UniffiFfi, UniffiBloodAsync } {
         let before = f_async_drop_count()?

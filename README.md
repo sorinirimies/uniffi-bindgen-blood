@@ -7,7 +7,7 @@ production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
 ## Supported today
 
 One UniFFI component containing standalone functions and concrete local objects,
-with blocking wrappers for supported standalone Rust async functions, and `bool`,
+with blocking wrappers for supported Rust async functions and concrete methods, and `bool`,
 `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, owned `String`, owned `Vec<u8>`
 (UniFFI `bytes`), and `void` in their signatures. Nested `Option` and `Vec`
 values are generated recursively for numeric and boolean scalars, `String`,
@@ -17,8 +17,8 @@ non-recursive enums use `Enum_<name>` with `V_<variant>` variants and payload
 fields `f_0`, `f_1`, etc. Maps use Blood `Map<K, V>` with string, boolean or
 signed/unsigned integer keys and supported values. Empty, recursive, remote and
 method-bearing records, recursive, remote, non-exhaustive and method-bearing
-enums, unsupported map keys, nested objects, object traits and callbacks, async
-object methods/handles and multiple components are rejected. Local, non-recursive declared error enums
+enums, unsupported map keys, nested objects, object traits and callbacks, and
+multiple components are rejected. Local, non-recursive declared error enums
 are supported as function failures, but not as ordinary values or nested fields. Only representative nested shapes have
 been linked tested; support does not establish that every nesting depth works
 in Blood 0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
@@ -64,10 +64,9 @@ the wrappers, not invoke the services directly.
 
 ## Rust async functions
 
-Supported standalone Rust async functions accept `u8`, `u32` and `String`
-inputs and return `u32`, `String` or `void`, with supported declared errors.
-Other async signatures fail closed. They generate **blocking** Blood wrappers;
-do not call them on a UI thread. The generator writes `uniffi_blood_async.c`;
+Rust async functions and concrete object methods support the same value codecs,
+direct object handles and declared errors as synchronous wrappers. They generate
+**blocking** Blood wrappers; do not call them on a UI thread. The generator writes `uniffi_blood_async.c`;
 add it to `Link.c_sources`, link `pthread`, grant `uniffi_blood_wait_*`, and provide the
 `UniffiBloodAsync` service alongside the other required services. The waiter
 uses Linux pthreads and a native continuation; Rust worker threads never enter
@@ -77,8 +76,8 @@ block indefinitely. External pthread cancellation is unsupported: the waiter
 defers cancellation to avoid a dangling continuation, but cancellation after the
 wait can leak the future. Async functions needing a particular Rust runtime must have
 that runtime available in their library; this generator does not create one.
-Async object methods, object arguments/results, and foreign callbacks remain
-rejected. Only Linux x86-64 local-package use is verified, not other ABIs,
+Foreign callbacks remain rejected. Only Linux x86-64 local-package use is
+verified, not other ABIs,
 fetched packages, or concurrent callers. The C waiter deliberately refuses to
 compile on other operating systems.
 
@@ -183,8 +182,10 @@ ownership-probe linked tests passed on Linux x86-64, also with Blood's
 AddressSanitizer mode; the ownership suite additionally passed Blood's
 ThreadSanitizer mode. The Rust cdylib was not sanitizer-instrumented, so these
 runs are not a race or leak proof for its internals.
-The async fixture exercises immediate and worker-thread wakeups, void and owned
-returns, typed failures and panic. A native interceptor verifies ready versus
+The async fixture exercises immediate and worker-thread wakeups, scalar widths
+and floating-point bit patterns, structured values, direct object lifetimes, void
+returns, typed failures and panic. With the expanded async coverage, 34 main and
+13 ownership-probe linked tests passed locally on Linux x86-64. A native interceptor verifies ready versus
 wake, complete/free counts and cleanup on an invalid continuation. Local Blood
 tests were run on Linux x86-64; other ABIs and fetched-package
 consumption remain unverified. Rust tests cover signatures, staging, cleanup
@@ -210,6 +211,6 @@ pushing. Individual remotes can be inspected with `git remote -v`.
   use allocator instrumentation and ASan beyond the existing Linux fixture.
 - Expand object coverage to nested handles, trait interfaces, fetched packages
   and threads with explicit lifetime and thread-safety tests. Add callbacks,
-  async object support, cancellation, timeouts and multiple components.
-- Run an upstream UniFFI fixture suite; the pinned CI fixture currently covers
-  only scalars, owned strings/bytes, representative records and recursive containers on Linux x86-64.
+  async cancellation, timeouts and multiple components.
+- Run an upstream UniFFI fixture suite; the pinned CI fixture exercises
+  representative value, object and async bindings on Linux x86-64.

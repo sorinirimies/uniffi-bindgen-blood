@@ -18,15 +18,14 @@ keys. Empty, recursive, remote and method-bearing records, recursive, remote,
 non-exhaustive and method-bearing enums and other complex types remain
 unsupported; only representative nesting was linked tested. Declared local,
 non-recursive flat and payload errors are supported only as function failures,
-not ordinary values. Supported standalone async functions use blocking Linux-only
-wrappers, `UniffiBloodAsync`, the generated `uniffi_blood_async.c`, and pthread.
-Async inputs are limited to `u8`, `u32` and `String`, with `u32`, `String` or
-void returns and supported declared errors; other signatures fail closed. The C
-continuation only wakes a pthread waiter; it must never enter Blood on a Rust
-worker. `Wake` requires another poll; `Ready` requires complete, then free once.
-No cancellation or timeout is exposed. Async object handles/methods remain
-rejected. Only Linux x86-64 local-package use is verified, not concurrent
-callers or fetched packages.
+not ordinary values. Rust async functions and concrete methods use blocking
+Linux-only wrappers, `UniffiBloodAsync`, the generated `uniffi_blood_async.c`,
+and pthread. Async wrappers use the same staged value codecs, direct object
+handles and declared errors as synchronous wrappers. The C continuation only
+wakes a pthread waiter; it must never enter Blood on a Rust worker. `Wake`
+requires another poll; `Ready` requires complete, then free once. No cancellation
+or timeout is exposed. Only Linux x86-64 local-package use is verified, not
+concurrent callers or fetched packages.
 Record types use `Record_<name>` and `f_<field>`. Enums use `Enum_<name>`,
 `V_<variant>` and positional `f_0`, `f_1`, etc. fields.
 Booleans lower to UniFFI `i8`, not C or Blood `bool`; verify both true and false through a reached
@@ -55,8 +54,9 @@ Run `just check-all`, `cargo deny check`, and `just test-blood` with Blood
 booleans, owned values, nested records, recursive containers, wire errors and Rust panic handling on
 Linux x86-64 only. The separate ownership probe intercepts real allocator/free calls and
 injects failures, including a failed second object clone after buffer staging.
-The async fixture verifies immediate and worker-thread wake, owned return,
-typed error and panic; a native interceptor checks wake/ready and exactly-once
+The async fixture verifies immediate and worker-thread wake, scalar and structured
+round trips, direct object lifetimes, typed error and panic. The expanded fixture
+passed 34 linked and 13 ownership tests locally. A native interceptor checks wake/ready and exactly-once
 complete/free, including invalid-continuation cleanup. Negative compiler fixtures verify rejection of leaks and double-close; linked
 drop-count tests cover direct inputs/results, methods, declared errors and panic.
 Only local Linux x86-64 object use is verified; fetched packages and cross-thread

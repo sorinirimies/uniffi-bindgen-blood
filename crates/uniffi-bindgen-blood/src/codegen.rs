@@ -182,23 +182,6 @@ fn validate_component(ci: &ComponentInterface, calls: &[Call<'_>]) -> Result<()>
                 .all(|c| c.is_ascii_alphanumeric() || c == '_'),
             "invalid function name"
         );
-        if call.callable.is_async() {
-            ensure!(
-                call.receiver.is_none(),
-                "async object methods are not supported"
-            );
-            ensure!(
-                call.callable
-                    .arguments()
-                    .iter()
-                    .all(|arg| matches!(arg.as_type(), Type::UInt8 | Type::UInt32 | Type::String))
-                    && matches!(
-                        call.callable.return_type(),
-                        None | Some(Type::UInt32 | Type::String)
-                    ),
-                "async signatures currently support only u8, u32 and String inputs and u32, String or void returns"
-            );
-        }
         for arg in call.callable.arguments() {
             ensure!(!arg.is_borrowed(), "borrowed parameters are not supported");
             validate_object(ci, &arg.as_type())?;
@@ -806,13 +789,15 @@ mod tests {
     }
 
     #[test]
-    fn unverified_async_signatures_fail_closed() {
-        assert!(generate("namespace demo { [Async] boolean flag(); };").is_err());
-        assert!(generate("namespace demo { [Async] void send(sequence<u32> value); };").is_err());
-        assert!(
-            generate("namespace demo {}; interface Thing { constructor(); [Async] u32 work(); };")
-                .is_err()
-        );
+    fn async_calls_share_staging_and_lifting_with_sync_calls() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { [Async] sequence<string> send(sequence<string> value); [Async] boolean flag(boolean value); };",
+        )?;
+        assert!(out.contains("let encoded_0 = encode_sequence_string(a0)?"));
+        assert!(out.contains("decode_sequence_string(copy_owned(move value)?)?"));
+        assert!(out.contains("if a0 { 1 } else { 0 }"));
+        assert!(out.contains("value != 0"));
+        Ok(())
     }
 
     #[test]
@@ -996,12 +981,6 @@ mod tests {
     #[test]
     fn unsupported_type_fails_closed() {
         assert!(generate("not valid udl").is_err());
-        assert!(
-            generate(
-                "namespace demo { [Async] Thing work(); }; interface Thing { constructor(); };"
-            )
-            .is_err()
-        );
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
     }
 
@@ -1040,7 +1019,6 @@ mod tests {
                 .is_err()
         );
         assert!(generate("namespace demo {}; [Trait] interface Foo {};").is_err());
-        assert!(generate("namespace demo {}; interface Foo { [Async] u32 work(); };").is_err());
         assert!(
             generate("namespace demo { u32 Foo_value(); }; interface Foo { u32 value(); };")
                 .is_err()

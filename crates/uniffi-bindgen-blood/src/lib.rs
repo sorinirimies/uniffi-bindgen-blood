@@ -1,6 +1,6 @@
 //! Experimental Blood bindings generator for UniFFI 0.33.
 //! Supports synchronous scalars, owned values, records, enums, errors, containers and concrete objects,
-//! plus a limited set of blocking wrappers for standalone Rust async functions.
+//! plus blocking wrappers for supported Rust async functions and concrete methods.
 mod bindgen;
 mod codegen;
 mod container_codegen;
