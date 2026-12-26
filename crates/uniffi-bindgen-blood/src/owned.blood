@@ -1,0 +1,60 @@
+// Blood slices cross the shim as a pointer and size_t; Rust owns all RustBuffers.
+pub extern service UniffiBloodCopy {
+    fn to_rust(address: u64, bytes: [u8]) = "uniffi_blood_copy_to"
+    fn from_rust(address: u64, mut bytes: [u8]) = "uniffi_blood_copy_from"
+}
+
+priv fn discard_buffer(move buf: RustBuffer) needs { UniffiFfi } {
+    let status = empty_status()
+    UniffiFfi.free(move buf, mut status)
+}
+
+priv fn lower_owned(bytes: [u8]) -> RustBuffer needs { UniffiFfi, UniffiBloodCopy } fails { UniffiError } {
+    let status = empty_status()
+    let buf = UniffiFfi.alloc(bytes.len, mut status)
+    if status.code != 0 {
+        let code = status.code
+        discard_buffer(move status.error_buf)
+        fail UniffiError { code }
+    }
+    if buf.len != bytes.len || buf.len > buf.capacity || (buf.len != 0 && buf.data == 0) {
+        fail UniffiError { code: -2 }
+    }
+    UniffiBloodCopy.to_rust(buf.data, bytes)
+    buf
+}
+
+priv fn encode_bytes(bytes: [u8]) -> Vec<u8> fails { UniffiError } {
+    if bytes.len > 2147483647u64 { fail UniffiError { code: -2 } }
+    let out = Vec.new<u8>()
+    out.push(((bytes.len >> 24) & 255).to_u8())
+    out.push(((bytes.len >> 16) & 255).to_u8())
+    out.push(((bytes.len >> 8) & 255).to_u8())
+    out.push((bytes.len & 255).to_u8())
+    for i in 0..bytes.len { out.push(bytes[i]) }
+    out
+}
+
+priv fn copy_owned(move buf: RustBuffer) -> Vec<u8> needs { UniffiFfi, UniffiBloodCopy } fails { UniffiError } {
+    if buf.len > buf.capacity || (buf.len != 0 && buf.data == 0) {
+        fail UniffiError { code: -2 }
+    }
+    let out = std.bytes.Bytes.zeroed(buf.len).into_vec()
+    UniffiBloodCopy.from_rust(buf.data, mut out.view_of_mut())
+    discard_buffer(move buf)
+    out
+}
+
+priv fn decode_bytes(bytes: Vec<u8>) -> Vec<u8> fails { UniffiError } {
+    if bytes.len() < 4 { fail UniffiError { code: -2 } }
+    let view = bytes.view_of()
+    let count = (view[0].to_u64() << 24) | (view[1].to_u64() << 16) | (view[2].to_u64() << 8) | view[3].to_u64()
+    if count > 2147483647u64 || count != bytes.len() - 4 { fail UniffiError { code: -2 } }
+    let result = Vec.new<u8>()
+    for i in 4..bytes.len() { result.push(view[i]) }
+    result
+}
+
+priv fn decode_string(bytes: Vec<u8>) -> str fails { UniffiError } {
+    try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => fail UniffiError { code: -2 } }
+}

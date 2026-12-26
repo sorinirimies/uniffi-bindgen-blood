@@ -3,8 +3,9 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.23"
     ffi: Ffi {
-        symbols: ["uniffi_demo_*", "ffi_demo_*"]
+        symbols: ["uniffi_demo_*", "ffi_demo_*", "uniffi_blood_copy_*"]
         linux: Link {
+            c_sources: ["uniffi_blood_copy.c"]
             libs: ["demo"]
             lib_dirs: ["vendor"]
         }

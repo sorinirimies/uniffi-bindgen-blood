@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/blood_fixture.nu [validate_environment loader_path with_temporary_workspace]
+use ../ci/blood_fixture.nu [validate_environment loader_path with_temporary_workspace instrument_bindings]
 
 def "test fixture accepts the verified environment" [] {
     validate_environment linux x86_64 "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)"
@@ -20,6 +20,13 @@ def "test fixture rejects unverified operating systems and architectures" [] {
 def "test fixture loader path has no implicit current directory" [] {
     assert equal (loader_path /tmp/vendor "") /tmp/vendor
     assert equal (loader_path /tmp/vendor /usr/lib) "/tmp/vendor:/usr/lib"
+}
+
+def "test ownership probe aliases only expected allocator exports" [] {
+    let source = '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free"'
+    assert equal (instrument_bindings $source) '"uniffi_test_alloc" "uniffi_test_free"'
+    assert error { instrument_bindings '"ffi_demo_rustbuffer_alloc"' }
+    assert error { instrument_bindings '"ffi_demo_rustbuffer_free"' }
 }
 
 def "test fixture removes temporary workspace after success" [] {

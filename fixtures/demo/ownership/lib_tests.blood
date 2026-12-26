@@ -1,0 +1,74 @@
+priv extern service Probe {
+    fn reset(nth: u64) = "uniffi_test_reset"
+    fn allocated() -> u64 = "uniffi_test_allocated"
+    fn freed() -> u64 = "uniffi_test_freed"
+}
+
+test "failed allocation releases previously prepared buffers" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let a = Vec.new<u8>(); a.push(0u8)
+        let b = Vec.new<u8>(); b.push(255u8)
+        Probe.reset(2)
+        let result = try f_combine_bytes(a, b, "value")
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 9)
+        assert(Probe.allocated() == 1)
+        assert(Probe.freed() == 1)
+        Probe.reset(3)
+        let result = try f_combine_bytes(a, b, "value")
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 9)
+        assert(Probe.allocated() == 2)
+        assert(Probe.freed() == 2)
+    }
+}
+
+test "returned owned buffers are released after copying" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        Probe.reset(0)
+        assert(f_echo_string("🦀")? == "🦀")
+        assert(Probe.allocated() == 1)
+        assert(Probe.freed() == 1)
+        Probe.reset(0)
+        let a = Vec.new<u8>(); a.push(0u8); a.push(255u8)
+        let result = f_echo_bytes(a)?
+        assert(result.len() == 2)
+        assert(Probe.allocated() == 1)
+        assert(Probe.freed() == 1)
+    }
+}
+
+test "malformed returned data is freed before decoding fails" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        Probe.reset(0)
+        let status = empty_status()
+        let buffer = UniffiFfi.alloc(1, mut status)
+        assert(status.code == 0)
+        let bytes = Vec.new<u8>(); bytes.push(255u8)
+        UniffiBloodCopy.to_rust(buffer.data, bytes.view_of())
+        let copied = copy_owned(move buffer)?
+        assert(Probe.allocated() == 1)
+        assert(Probe.freed() == 1)
+        assert((try decode_string(copied)).is_err())
+        Probe.reset(0)
+        let status = empty_status()
+        let buffer = UniffiFfi.alloc(1, mut status)
+        assert(status.code == 0)
+        UniffiBloodCopy.to_rust(buffer.data, bytes.view_of())
+        let copied = copy_owned(move buffer)?
+        assert(Probe.freed() == 1)
+        assert((try decode_bytes(copied)).is_err())
+    }
+}
+
+test "panic error buffer is released" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        Probe.reset(0)
+        let result = try f_panic_owned("owned input")
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+        assert(Probe.allocated() == 1)
+        // Input ownership is consumed by Rust; the explicit free is the panic message.
+        assert(Probe.freed() == 1)
+    }
+}

@@ -1,5 +1,5 @@
 //! Experimental Blood bindings generator for UniFFI 0.33.
-//! Only a restricted primitive ABI subset is supported.
+//! Only synchronous scalar and owned string/byte signatures are supported.
 mod bindgen;
 mod codegen;
 use anyhow::{Result, bail};
@@ -46,4 +46,13 @@ pub fn generate_from_udl(udl: &str, crate_name: &str) -> Result<String> {
     let mut ci = uniffi_bindgen::ComponentInterface::from_webidl(udl, crate_name)?;
     ci.derive_ffi_funcs()?;
     codegen::render(&ci)
+}
+
+/// Return the C slice-copy shim needed by generated owned string/byte bindings.
+///
+/// When using [`generate_from_udl`] directly, write this to
+/// `uniffi_blood_copy.c` and include it in the Blood package's `c_sources`.
+/// The CLI writes the file automatically when the component uses owned values.
+pub fn owned_copy_shim() -> &'static str {
+    include_str!("owned.c")
 }

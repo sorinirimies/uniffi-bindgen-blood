@@ -1,0 +1,13 @@
+Package {
+    name: "ownership_probe"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_demo_*", "ffi_demo_*", "uniffi_blood_copy_*", "uniffi_test_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_copy.c", "probe.c"]
+            libs: ["demo"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

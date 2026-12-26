@@ -36,3 +36,82 @@ test "panic" {
         assert(error.code == 2)
     }
 }
+
+test "owned string roundtrips" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_echo_string("")? == "")
+        assert(f_echo_string("nul\0café 🦀")? == "nul\0café 🦀")
+        assert(f_join_strings("one", "two")? == "onetwo")
+        let result = try f_panic_owned("input")
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+    }
+}
+test "owned bytes roundtrips" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let empty = Vec.new<u8>()
+        assert(f_echo_bytes(empty)?.len() == 0)
+        let value = Vec.new<u8>()
+        value.push(0u8)
+        value.push(128u8)
+        value.push(255u8)
+        let result = f_echo_bytes(value)?
+        assert(result.len() == 3)
+        assert(result.view_of()[0] == 0)
+        assert(result.view_of()[1] == 128)
+        assert(result.view_of()[2] == 255)
+        let all = Vec.new<u8>()
+        for i in 0..256u64 { all.push(i.to_u8()) }
+        let result = f_echo_bytes(all)?
+        assert(result.len() == 256)
+        for i in 0..256u64 { assert(result.view_of()[i] == i.to_u8()) }
+    }
+}
+test "byte wire golden and malformed inputs" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+    assert(f_echo_string("")? == "")
+    let payload = Vec.new<u8>()
+    payload.push(0u8)
+    payload.push(128u8)
+    payload.push(255u8)
+    let wire = encode_bytes(payload.view_of())?
+    assert(wire.len() == 7)
+    assert(wire.view_of()[0] == 0)
+    assert(wire.view_of()[1] == 0)
+    assert(wire.view_of()[2] == 0)
+    assert(wire.view_of()[3] == 3)
+    assert(wire.view_of()[4] == 0)
+    assert(wire.view_of()[5] == 128)
+    assert(wire.view_of()[6] == 255)
+    let short = Vec.new<u8>()
+    assert((try decode_bytes(short)).is_err())
+    let negative = Vec.new<u8>()
+    negative.push(255u8); negative.push(255u8); negative.push(255u8); negative.push(255u8)
+    assert((try decode_bytes(negative)).is_err())
+    let truncated = Vec.new<u8>()
+    truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+    assert((try decode_bytes(truncated)).is_err())
+    let trailing = Vec.new<u8>()
+    trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(42u8)
+    assert((try decode_bytes(trailing)).is_err())
+    let invalid_utf8 = Vec.new<u8>()
+    invalid_utf8.push(255u8)
+    assert((try decode_string(invalid_utf8)).is_err())
+    }
+}
+test "multiple mixed owned values and panic" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let a = Vec.new<u8>(); a.push(0u8); a.push(255u8)
+        let b = Vec.new<u8>(); b.push(128u8)
+        let result = f_combine_bytes(a, b, "é")?
+        assert(result.len() == 5)
+        assert(result.view_of()[0] == 0)
+        assert(result.view_of()[1] == 255)
+        assert(result.view_of()[2] == 128)
+        assert(result.view_of()[3] == 195)
+        assert(result.view_of()[4] == 169)
+        let result = try f_panic_bytes(a, b)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+    }
+}

@@ -1,8 +1,8 @@
-//! Narrow Blood backend for scalar functions.
+//! Narrow Blood backend for scalar and owned byte/string functions.
 use crate::bindgen::{BindingGenerator, GenerationSettings};
 use anyhow::{Result, bail, ensure};
 use std::fmt::Write as _;
-use uniffi_bindgen::interface::{AsType, Type};
+use uniffi_bindgen::interface::{AsType, FfiType, Function, Type};
 use uniffi_bindgen::{Component, ComponentInterface};
 
 #[derive(Debug)]
@@ -25,7 +25,9 @@ fn scalar(ty: &Type) -> Result<&'static str> {
 }
 
 fn ffi_scalar(ty: &Type) -> Result<&'static str> {
-    if matches!(ty, Type::Boolean) {
+    if matches!(ty, Type::String | Type::Bytes) {
+        Ok("RustBuffer")
+    } else if matches!(ty, Type::Boolean) {
         Ok("i8")
     } else {
         scalar(ty)
@@ -33,11 +35,19 @@ fn ffi_scalar(ty: &Type) -> Result<&'static str> {
 }
 
 fn wrapper_scalar(ty: &Type) -> Result<&'static str> {
-    if matches!(ty, Type::Boolean) {
+    if matches!(ty, Type::String) {
+        Ok("str")
+    } else if matches!(ty, Type::Bytes) {
+        Ok("Vec<u8>")
+    } else if matches!(ty, Type::Boolean) {
         Ok("bool")
     } else {
         scalar(ty)
     }
+}
+
+fn is_owned(ty: &Type) -> bool {
+    matches!(ty, Type::String | Type::Bytes)
 }
 
 pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
@@ -48,7 +58,11 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
             && ci.callback_interface_definitions().is_empty(),
         "records, enums, objects and callbacks are not supported"
     );
+    let has_owned = component_has_owned(ci);
     let mut out = String::from(include_str!("runtime.blood"));
+    if has_owned {
+        out.push_str(include_str!("owned.blood"));
+    }
     out.push_str("\npub extern service UniffiFfi {\n");
     for (index, function) in ci.function_definitions().iter().enumerate() {
         ensure!(
@@ -56,10 +70,30 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
             "function {} is async or throws",
             function.name()
         );
+        let ffi = function.ffi_func();
+        let arguments = function.arguments();
+        let ffi_arguments = ffi.arguments();
+        ensure!(
+            ffi.has_rust_call_status_arg() && ffi_arguments.len() == arguments.len(),
+            "unsupported FFI signature for {}",
+            function.name()
+        );
+        ensure!(
+            ffi.return_type() == function.return_type().map(FfiType::from).as_ref(),
+            "unsupported FFI return for {}",
+            function.name()
+        );
         let mut args = Vec::new();
-        for (i, arg) in function.arguments().iter().enumerate() {
+        for (i, (arg, ffi_arg)) in arguments.iter().zip(&ffi_arguments).enumerate() {
             ensure!(!arg.is_borrowed(), "borrowed parameters are not supported");
-            args.push(format!("a{i}: {}", ffi_scalar(&arg.as_type())?));
+            ensure!(
+                ffi_arg.type_() == FfiType::from(&arg.as_type()),
+                "unsupported FFI parameter for {}",
+                function.name()
+            );
+            let ty = arg.as_type();
+            let mode = if is_owned(&ty) { "move " } else { "" };
+            args.push(format!("{mode}a{i}: {}", ffi_scalar(&ty)?));
         }
         args.push("mut status: RustCallStatus".to_owned());
         let ret = function
@@ -72,6 +106,13 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
             "    fn call_{index}({}){ret} = \"{}\"",
             args.join(", "),
             function.ffi_func().name()
+        )?;
+    }
+    if has_owned {
+        writeln!(
+            out,
+            "    fn alloc(size: u64, mut status: RustCallStatus) -> RustBuffer = \"{}\"",
+            ci.ffi_rustbuffer_alloc().name()
         )?;
     }
     writeln!(
@@ -93,58 +134,109 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     }
     out.push_str("}\n");
     for (index, function) in ci.function_definitions().iter().enumerate() {
-        ensure!(
-            function
-                .name()
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
-            "invalid function name"
-        );
-        let mut args = Vec::new();
-        let mut names = Vec::new();
-        for (i, arg) in function.arguments().iter().enumerate() {
-            let ty = arg.as_type();
-            args.push(format!("a{i}: {}", wrapper_scalar(&ty)?));
-            names.push(if matches!(ty, Type::Boolean) {
-                format!("if a{i} {{ 1 }} else {{ 0 }}")
-            } else {
-                format!("a{i}")
-            });
-        }
-        let ret_type = function.return_type();
-        let ret = ret_type.map(wrapper_scalar).transpose()?;
-        let result = ret.map_or_else(String::new, |s| format!(" -> {s}"));
-        writeln!(
-            out,
-            "\npub fn f_{}({}){result} needs {{ UniffiFfi }} fails {{ UniffiError }} {{",
-            function.name(),
-            args.join(", ")
-        )?;
-        writeln!(
-            out,
-            "    if std.mem.size_of<std.ffi.Ptr<u8>>() != 8 || UniffiFfi.contract() != {} || UniffiFfi.checksum_{index}() != {} {{ fail UniffiError {{ code: -1 }} }}",
-            ci.uniffi_contract_version(),
-            function.checksum()
-        )?;
-        out.push_str("    let status = empty_status()\n");
-        names.push("mut status".to_owned());
-        let prefix = if ret.is_some() { "let value = " } else { "" };
-        writeln!(
-            out,
-            "    {prefix}UniffiFfi.call_{index}({})",
-            names.join(", ")
-        )?;
-        out.push_str("    if status.code != 0 {\n        let code = status.code\n        let free_status = empty_status()\n        UniffiFfi.free(move status.error_buf, mut free_status)\n        fail UniffiError { code }\n    }\n");
-        if let Some(ty) = ret_type {
-            if matches!(ty, Type::Boolean) {
-                out.push_str("    value != 0\n");
-            } else {
-                out.push_str("    value\n");
-            }
-        }
-        out.push_str("}\n");
+        render_wrapper(&mut out, ci, index, function)?;
     }
     Ok(out)
+}
+
+fn render_wrapper(
+    out: &mut String,
+    ci: &ComponentInterface,
+    index: usize,
+    function: &Function,
+) -> Result<()> {
+    ensure!(
+        function
+            .name()
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        "invalid function name"
+    );
+    let mut args = Vec::new();
+    let mut names = Vec::new();
+    for (i, arg) in function.arguments().iter().enumerate() {
+        let ty = arg.as_type();
+        args.push(format!("a{i}: {}", wrapper_scalar(&ty)?));
+        names.push(if is_owned(&ty) {
+            format!("move buf_{i}")
+        } else if matches!(ty, Type::Boolean) {
+            format!("if a{i} {{ 1 }} else {{ 0 }}")
+        } else {
+            format!("a{i}")
+        });
+    }
+    let ret_type = function.return_type();
+    let ret = ret_type.map(wrapper_scalar).transpose()?;
+    let result = ret.map_or_else(String::new, |s| format!(" -> {s}"));
+    let function_owned = function.arguments().iter().any(|a| is_owned(&a.as_type()))
+        || ret_type.is_some_and(is_owned);
+    let services = if function_owned {
+        "UniffiFfi, UniffiBloodCopy"
+    } else {
+        "UniffiFfi"
+    };
+    writeln!(
+        out,
+        "\npub fn f_{}({}){result} needs {{ {services} }} fails {{ UniffiError }} {{",
+        function.name(),
+        args.join(", ")
+    )?;
+    writeln!(
+        out,
+        "    if std.mem.size_of<std.ffi.Ptr<u8>>() != 8 || UniffiFfi.contract() != {} || UniffiFfi.checksum_{index}() != {} {{ fail UniffiError {{ code: -1 }} }}",
+        ci.uniffi_contract_version(),
+        function.checksum()
+    )?;
+    for (i, arg) in function.arguments().iter().enumerate() {
+        match arg.as_type() {
+            Type::String => writeln!(out, "    let encoded_{i} = std.bytes.of_str(a{i})")?,
+            Type::Bytes => writeln!(out, "    let encoded_{i} = encode_bytes(a{i}.view_of())?")?,
+            _ => {}
+        }
+    }
+    let mut allocated = Vec::new();
+    for (i, arg) in function.arguments().iter().enumerate() {
+        if is_owned(&arg.as_type()) {
+            writeln!(
+                out,
+                "    let buf_{i} = try {{ lower_owned(encoded_{i}.view_of())? }} catch {{ error => {{"
+            )?;
+            for previous in &allocated {
+                writeln!(out, "        discard_buffer(move buf_{previous})")?;
+            }
+            out.push_str("        fail error\n    } }\n");
+            allocated.push(i);
+        }
+    }
+    out.push_str("    let status = empty_status()\n");
+    names.push("mut status".to_owned());
+    let prefix = if ret.is_some() { "let value = " } else { "" };
+    writeln!(
+        out,
+        "    {prefix}UniffiFfi.call_{index}({})",
+        names.join(", ")
+    )?;
+    out.push_str("    if status.code != 0 {\n        let code = status.code\n        let free_status = empty_status()\n        UniffiFfi.free(move status.error_buf, mut free_status)\n        fail UniffiError { code }\n    }\n");
+    if let Some(ty) = ret_type {
+        if matches!(ty, Type::String) {
+            out.push_str("    decode_string(copy_owned(move value)?)?\n");
+        } else if matches!(ty, Type::Bytes) {
+            out.push_str("    decode_bytes(copy_owned(move value)?)?\n");
+        } else if matches!(ty, Type::Boolean) {
+            out.push_str("    value != 0\n");
+        } else {
+            out.push_str("    value\n");
+        }
+    }
+    out.push_str("}\n");
+    Ok(())
+}
+
+fn component_has_owned(ci: &ComponentInterface) -> bool {
+    ci.function_definitions().iter().any(|f| {
+        f.arguments().iter().any(|a| is_owned(&a.as_type()))
+            || f.return_type().is_some_and(is_owned)
+    })
 }
 
 impl BindingGenerator for Generator {
@@ -172,12 +264,21 @@ impl BindingGenerator for Generator {
             .iter()
             .map(|component| Ok((component.ci.namespace(), render(&component.ci)?)))
             .collect::<Result<Vec<_>>>()?;
+        let has_owned = components
+            .iter()
+            .any(|component| component_has_owned(&component.ci));
         for (name, source) in files {
             ensure!(
                 name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
                 "invalid namespace"
             );
             std::fs::write(settings.out_dir.join(format!("{name}.blood")), source)?;
+            if has_owned {
+                std::fs::write(
+                    settings.out_dir.join("uniffi_blood_copy.c"),
+                    crate::owned_copy_shim(),
+                )?;
+            }
         }
         Ok(())
     }
@@ -224,10 +325,32 @@ mod tests {
     }
 
     #[test]
+    fn owned_values_use_rustbuffer_by_value_and_release_prior_arguments() -> anyhow::Result<()> {
+        let out = generate("namespace demo { string join(string first, bytes second); };")?;
+        assert!(out.contains("fn call_0(move a0: RustBuffer, move a1: RustBuffer, mut status: RustCallStatus) -> RustBuffer"));
+        assert!(out.contains("fn alloc(size: u64, mut status: RustCallStatus) -> RustBuffer"));
+        assert!(out.contains("let encoded_1 = encode_bytes(a1.view_of())?"));
+        assert!(out.contains("discard_buffer(move buf_0)"));
+        assert!(out.contains("call_0(move buf_0, move buf_1, mut status)"));
+        assert!(out.contains("decode_string(copy_owned(move value)?)?"));
+        Ok(())
+    }
+
+    #[test]
+    fn owned_byte_results_are_length_checked_and_copied_before_free() -> anyhow::Result<()> {
+        let out = generate("namespace demo { bytes echo(bytes value); };")?;
+        assert!(out.contains("decode_bytes(copy_owned(move value)?)?"));
+        assert!(out.contains("count != bytes.len() - 4"));
+        assert!(out.contains("UniffiBloodCopy.from_rust(buf.data, mut out.view_of_mut())\n    discard_buffer(move buf)"));
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_type_fails_closed() {
-        assert!(generate("namespace demo { string greet(string name); };").is_err());
+        assert!(generate("namespace demo { sequence<string> greet(); };").is_err());
         assert!(generate("not valid udl").is_err());
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
+        assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
         assert!(generate("namespace demo {}; dictionary Point { u32 x; };").is_err());
     }
 
