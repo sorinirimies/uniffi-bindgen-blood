@@ -38,10 +38,12 @@ export def run_fixture [root: path, workspace: path] {
 export def instrument_bindings [source: string] {
     let alloc = '"ffi_demo_rustbuffer_alloc"'
     let free = '"ffi_demo_rustbuffer_free"'
-    if not ($source | str contains $alloc) or not ($source | str contains $free) {
-        error make {msg: "fixture bindings missing expected RustBuffer exports"}
+    let failure = '"uniffi_demo_fn_func_flat_failure"'
+    let rich_failure = '"uniffi_demo_fn_func_rich_failure"'
+    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) {
+        error make {msg: "fixture bindings missing expected RustBuffer or failure exports"}
     }
-    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"'
+    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"'
 }
 
 export def run_ownership_probe [root: path, workspace: path] {

@@ -48,7 +48,7 @@ pub(crate) fn validate(ci: &ComponentInterface, ty: &Type, active: &mut Vec<Stri
             validate(ci, key_type, active)?;
             validate(ci, value_type, active)
         }
-        Type::Enum { name, .. } => validate_enum(ci, ty, name, active),
+        Type::Enum { name, .. } => validate_enum(ci, ty, name, active, false),
         Type::Record { name, .. } => {
             anyhow::ensure!(
                 !active.contains(name),
@@ -93,11 +93,23 @@ pub(crate) fn validate(ci: &ComponentInterface, ty: &Type, active: &mut Vec<Stri
     }
 }
 
+pub(crate) fn validate_error(ci: &ComponentInterface, ty: &Type) -> Result<()> {
+    let Type::Enum { name, .. } = ty else {
+        bail!("unsupported declared error type: {ty:?}");
+    };
+    anyhow::ensure!(
+        ci.is_name_used_as_error(name),
+        "not a declared error: {name}"
+    );
+    validate_enum(ci, ty, name, &mut Vec::new(), true)
+}
+
 fn validate_enum(
     ci: &ComponentInterface,
     ty: &Type,
     name: &str,
     active: &mut Vec<String>,
+    allow_error: bool,
 ) -> Result<()> {
     anyhow::ensure!(
         !active.iter().any(|item| item == name),
@@ -115,8 +127,8 @@ fn validate_enum(
         "external enums are not supported: {name}"
     );
     anyhow::ensure!(
-        !ci.is_name_used_as_error(name),
-        "declared errors are not supported: {name}"
+        allow_error || !ci.is_name_used_as_error(name),
+        "declared errors are only supported as function failures: {name}"
     );
     anyhow::ensure!(
         !definition.variants().is_empty() && !definition.is_non_exhaustive(),
@@ -269,6 +281,9 @@ fn collect(ci: &ComponentInterface, ty: &Type, all: &mut BTreeMap<String, Type>)
                 collect(ci, &field.as_type(), all)?;
             }
         }
+        if ci.is_name_used_as_error(name) && definition.is_flat() {
+            collect(ci, &Type::String, all)?;
+        }
     }
     all.insert(name(ty)?, ty.clone());
     Ok(())
@@ -305,7 +320,9 @@ pub(crate) fn render(ci: &ComponentInterface, types: impl Iterator<Item = Type>)
             writeln!(out, "\npub enum Enum_{name} {{")?;
             for variant in definition.variants() {
                 write!(out, "    V_{}", variant.name())?;
-                if !variant.fields().is_empty() {
+                if ci.is_name_used_as_error(name) && definition.is_flat() {
+                    out.push_str(" { message: str }");
+                } else if !variant.fields().is_empty() {
                     out.push_str(" { ");
                     for (i, field) in variant.fields().iter().enumerate() {
                         write!(out, "f_{i}: {}, ", blood_type(&field.as_type())?)?;
@@ -315,6 +332,9 @@ pub(crate) fn render(ci: &ComponentInterface, types: impl Iterator<Item = Type>)
                 out.push('\n');
             }
             out.push_str("}\n");
+            if ci.is_name_used_as_error(name) {
+                writeln!(out, "pub struct Error_{name} {{ pub value: Enum_{name} }}")?;
+            }
         }
     }
     for (name, ty) in &all {
@@ -407,7 +427,9 @@ fn render_enum_write(ci: &ComponentInterface, out: &mut String, enum_name: &str)
     out.push_str("    match value {\n");
     for (index, variant) in definition.variants().iter().enumerate() {
         write!(out, "        .V_{}", variant.name())?;
-        if !variant.fields().is_empty() {
+        if ci.is_name_used_as_error(enum_name) && definition.is_flat() {
+            out.push_str(" { message: message }");
+        } else if !variant.fields().is_empty() {
             out.push_str(" { ");
             for i in 0..variant.fields().len() {
                 write!(out, "f_{i}: v_{i}, ")?;
@@ -415,6 +437,9 @@ fn render_enum_write(ci: &ComponentInterface, out: &mut String, enum_name: &str)
             out.push('}');
         }
         writeln!(out, " => {{ write_wire_u32(mut out, {}u32)", index + 1)?;
+        if ci.is_name_used_as_error(enum_name) && definition.is_flat() {
+            out.push_str("            write_string(mut out, message)?\n");
+        }
         for (i, field) in variant.fields().iter().enumerate() {
             writeln!(
                 out,
@@ -443,7 +468,9 @@ fn render_enum_read(ci: &ComponentInterface, out: &mut String, enum_name: &str) 
             )?;
         }
         write!(out, "            Enum_{enum_name}.V_{}", variant.name())?;
-        if !variant.fields().is_empty() {
+        if ci.is_name_used_as_error(enum_name) && definition.is_flat() {
+            out.push_str(" { message: read_string(bytes, mut offset)? }");
+        } else if !variant.fields().is_empty() {
             out.push_str(" { ");
             for i in 0..variant.fields().len() {
                 write!(out, "f_{i}: v_{i}, ")?;

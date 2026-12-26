@@ -62,7 +62,11 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
         containers::validate(ci, &record.as_type(), &mut Vec::new())?;
     }
     for definition in ci.enum_definitions() {
-        containers::validate(ci, &definition.as_type(), &mut Vec::new())?;
+        if ci.is_name_used_as_error(definition.name()) {
+            containers::validate_error(ci, &definition.as_type())?;
+        } else {
+            containers::validate(ci, &definition.as_type(), &mut Vec::new())?;
+        }
     }
     for function in ci.function_definitions() {
         for ty in function
@@ -88,14 +92,15 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
                 .into_iter()
                 .map(|arg| arg.as_type())
                 .chain(f.return_type().cloned())
+                .chain(f.throws_type().cloned())
         });
         out.push_str(&containers::render(ci, types)?);
     }
     out.push_str("\npub extern service UniffiFfi {\n");
     for (index, function) in ci.function_definitions().iter().enumerate() {
         ensure!(
-            !function.is_async() && !function.throws(),
-            "function {} is async or throws",
+            !function.is_async(),
+            "function {} is async",
             function.name()
         );
         let ffi = function.ffi_func();
@@ -199,15 +204,20 @@ fn render_wrapper(
         .as_ref()
         .map_or_else(String::new, |s| format!(" -> {s}"));
     let function_owned = function.arguments().iter().any(|a| is_owned(&a.as_type()))
-        || ret_type.is_some_and(is_owned);
+        || ret_type.is_some_and(is_owned)
+        || function.throws();
     let services = if function_owned {
         "UniffiFfi, UniffiBloodCopy"
     } else {
         "UniffiFfi"
     };
+    let failures = function.throws_name().map_or_else(
+        || "UniffiError".to_owned(),
+        |name| format!("UniffiError, Error_{name}"),
+    );
     writeln!(
         out,
-        "\npub fn f_{}({}){result} needs {{ {services} }} fails {{ UniffiError }} {{",
+        "\npub fn f_{}({}){result} needs {{ {services} }} fails {{ {failures} }} {{",
         function.name(),
         args.join(", ")
     )?;
@@ -240,6 +250,17 @@ fn render_wrapper(
         "    {prefix}UniffiFfi.call_{index}({})",
         names.join(", ")
     )?;
+    if let Some(ty) = function.throws_type() {
+        containers::validate_error(ci, ty)?;
+        let name = function
+            .throws_name()
+            .ok_or_else(|| anyhow::anyhow!("unsupported declared error"))?;
+        writeln!(
+            out,
+            "    if status.code == 1 {{\n        let error = decode_{}(copy_owned(move status.error_buf)?)?\n        fail Error_{name} {{ value: error }}\n    }}",
+            containers::name(ty)?
+        )?;
+    }
     out.push_str("    if status.code != 0 {\n        let code = status.code\n        let free_status = empty_status()\n        UniffiFfi.free(move status.error_buf, mut free_status)\n        fail UniffiError { code }\n    }\n");
     if let Some(ty) = ret_type {
         if matches!(ty, Type::String) {
@@ -285,6 +306,7 @@ fn component_has_owned(ci: &ComponentInterface) -> bool {
     ci.function_definitions().iter().any(|f| {
         f.arguments().iter().any(|a| is_owned(&a.as_type()))
             || f.return_type().is_some_and(is_owned)
+            || f.throws()
     })
 }
 
@@ -294,6 +316,7 @@ fn component_has_containers(ci: &ComponentInterface) -> bool {
             .iter()
             .any(|a| containers::is_container(&a.as_type()))
             || f.return_type().is_some_and(containers::is_container)
+            || f.throws()
     })
 }
 
@@ -498,11 +521,45 @@ mod tests {
     }
 
     #[test]
+    fn declared_errors_emit_distinct_failures_and_flat_display_messages() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { [Throws=Problem] u32 work(); }; [Error] enum Problem { \"bad\", \"missing\" };",
+        )?;
+        assert!(out.contains("pub struct Error_Problem { pub value: Enum_Problem }"));
+        assert!(out.contains("V_bad { message: str }"));
+        assert!(out.contains("read_string(bytes, mut offset)?"));
+        assert!(
+            out.contains(
+                "needs { UniffiFfi, UniffiBloodCopy } fails { UniffiError, Error_Problem }"
+            )
+        );
+        assert!(out.contains("if status.code == 1 {\n        let error = decode_enum_Problem(copy_owned(move status.error_buf)?)?"));
+        assert!(out.contains("fail Error_Problem { value: error }"));
+        Ok(())
+    }
+
+    #[test]
+    fn payload_errors_use_their_declared_fields() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { [Throws=Problem] void work(); }; [Error] interface Problem { Empty(); Bad(string message, i32 count); };",
+        )?;
+        assert!(out.contains("V_Bad { f_0: str, f_1: i32,"));
+        assert!(out.contains("read_string(bytes, mut offset)?"));
+        assert!(out.contains("read_i32(bytes, mut offset)?"));
+        Ok(())
+    }
+
+    #[test]
+    fn declared_error_as_an_ordinary_parameter_fails_closed() {
+        assert!(generate("namespace demo { void take(Problem value); [Throws=Problem] void work(); }; [Error] enum Problem { \"bad\" };").is_err());
+    }
+
+    #[test]
     fn unsupported_type_fails_closed() {
         assert!(generate("not valid udl").is_err());
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
-        assert!(generate("namespace demo { [Throws=Problem] void work(); }; [Error] enum Problem { \"bad\" };").is_err());
+        assert!(generate("namespace demo { [Async, Throws=Problem] void work(); }; [Error] enum Problem { \"bad\" };").is_err());
     }
 
     #[test]

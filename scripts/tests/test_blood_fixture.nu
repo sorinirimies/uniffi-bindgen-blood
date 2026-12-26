@@ -23,10 +23,11 @@ def "test fixture loader path has no implicit current directory" [] {
 }
 
 def "test ownership probe aliases only expected allocator exports" [] {
-    let source = '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free"'
-    assert equal (instrument_bindings $source) '"uniffi_test_alloc" "uniffi_test_free"'
+    let source = '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free" "uniffi_demo_fn_func_flat_failure" "uniffi_demo_fn_func_rich_failure"'
+    assert equal (instrument_bindings $source) '"uniffi_test_alloc" "uniffi_test_free" "uniffi_test_flat_failure" "uniffi_test_rich_failure"'
     assert error { instrument_bindings '"ffi_demo_rustbuffer_alloc"' }
     assert error { instrument_bindings '"ffi_demo_rustbuffer_free"' }
+    assert error { instrument_bindings '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free"' }
 }
 
 def "test fixture removes temporary workspace after success" [] {

@@ -24,3 +24,41 @@ void uniffi_test_free(RustBuffer buffer, RustCallStatus *status) {
     if (buffer.data != 0) freed++;
     ffi_demo_rustbuffer_free(buffer, status);
 }
+
+/* Forward a real UniFFI flat error, corrupt only bytes within its live buffer,
+ * and let the generated wrapper copy/free it before reporting malformed wire. */
+extern uint32_t uniffi_demo_fn_func_flat_failure(uint8_t, RustCallStatus *);
+uint32_t uniffi_test_flat_failure(uint8_t which, RustCallStatus *status) {
+    if (which < 10) return uniffi_demo_fn_func_flat_failure(which, status);
+    uint32_t result = uniffi_demo_fn_func_flat_failure(1, status);
+    uint8_t *bytes = (uint8_t *)(uintptr_t)status->error_buf.data;
+    if (status->code != 1 || status->error_buf.len < 9 || bytes == 0) return result;
+    switch (which) {
+        case 10: bytes[3] = 0; break; /* unknown variant */
+        case 11: status->error_buf.len--; break; /* truncated string */
+        case 12: bytes[8] = 0xff; break; /* invalid UTF-8 */
+        case 13: status->code = 9; break; /* unknown status */
+        case 14: bytes[4] = bytes[5] = bytes[6] = bytes[7] = 0; break; /* trailing bytes */
+        case 15: bytes[4] = 0xff; break; /* negative length */
+        default: break;
+    }
+    return result;
+}
+
+extern RustBuffer uniffi_demo_fn_func_rich_failure(uint8_t, RustCallStatus *);
+RustBuffer uniffi_test_rich_failure(uint8_t which, RustCallStatus *status) {
+    if (which < 10) return uniffi_demo_fn_func_rich_failure(which, status);
+    RustBuffer result = uniffi_demo_fn_func_rich_failure(2, status);
+    uint8_t *bytes = (uint8_t *)(uintptr_t)status->error_buf.data;
+    if (status->code != 1 || status->error_buf.len < 9 || bytes == 0) return result;
+    switch (which) {
+        case 10: bytes[3] = 0; break; /* unknown variant */
+        case 11: status->error_buf.len--; break; /* truncated final field */
+        case 12: bytes[8] = 0xff; break; /* invalid UTF-8 */
+        case 13: status->code = 9; break; /* unknown status */
+        case 14: bytes[3] = 1; break; /* fieldless variant with trailing bytes */
+        case 15: bytes[4] = 0xff; break; /* negative length */
+        default: break;
+    }
+    return result;
+}

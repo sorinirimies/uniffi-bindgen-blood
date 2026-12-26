@@ -189,3 +189,41 @@ struct MapKeys {
 }
 #[uniffi::export]
 fn echo_map_keys(value: MapKeys) -> MapKeys { value }
+
+#[derive(Debug, uniffi::Error)]
+#[uniffi(flat_error)]
+enum FlatProblem {
+    Missing,
+    Invalid,
+}
+impl std::fmt::Display for FlatProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self { Self::Missing => "missing 🦀", Self::Invalid => "invalid\0value" })
+    }
+}
+impl std::error::Error for FlatProblem {}
+
+#[derive(Debug, uniffi::Error)]
+enum RichProblem {
+    Missing,
+    Invalid { message: String, data: Vec<u8>, count: i32 },
+}
+impl std::fmt::Display for RichProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{self:?}") }
+}
+impl std::error::Error for RichProblem {}
+
+#[uniffi::export]
+fn flat_failure(which: u8) -> Result<u32, FlatProblem> {
+    match which { 0 => Ok(7), 1 => Err(FlatProblem::Missing), 2 => Err(FlatProblem::Invalid), _ => panic!("flat panic") }
+}
+
+#[uniffi::export]
+fn rich_failure(which: u8) -> Result<String, RichProblem> {
+    match which {
+        0 => Ok("ok".into()),
+        1 => Err(RichProblem::Missing),
+        2 => Err(RichProblem::Invalid { message: "error 🦀".into(), data: vec![0, 255], count: -42 }),
+        _ => panic!("rich panic"),
+    }
+}

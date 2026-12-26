@@ -1,5 +1,5 @@
 //! Experimental Blood bindings generator for UniFFI 0.33.
-//! Supports synchronous scalars, owned values, records, enums and recursive containers.
+//! Supports synchronous scalars, owned values, records, enums, declared errors and recursive containers.
 mod bindgen;
 mod codegen;
 mod container_codegen;
@@ -49,7 +49,7 @@ pub fn generate_from_udl(udl: &str, crate_name: &str) -> Result<String> {
     codegen::render(&ci)
 }
 
-/// Return the C slice-copy shim needed by generated owned string/byte bindings.
+/// Return the C slice-copy shim needed by generated owned values and declared errors.
 ///
 /// When using [`generate_from_udl`] directly, write this to
 /// `uniffi_blood_copy.c` and include it in the Blood package's `c_sources`.

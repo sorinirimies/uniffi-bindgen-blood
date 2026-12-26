@@ -476,3 +476,57 @@ test "remaining integer map key widths" {
         assert(result.f_i32s.lookup(-2147483648i32) == .Some(6u8))
     }
 }
+
+test "declared flat errors preserve variant and display message" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_flat_failure(0u8)? == 7u32)
+        let missing = try { f_flat_failure(1u8)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "missing 🦀"
+                .V_Invalid { message: _ } => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(missing)
+        let invalid = try { f_flat_failure(2u8)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Invalid { message } => message == "invalid\0value"
+                .V_Missing { message: _ } => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(invalid)
+        let panic = try { f_flat_failure(3u8)?; false } catch {
+            Error_FlatProblem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic)
+    }
+}
+
+test "declared payload errors preserve data" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_rich_failure(0u8)? == "ok")
+        let missing = try { f_rich_failure(1u8)?; false } catch {
+            Error_RichProblem { value } => match value {
+                .V_Missing => true
+                .V_Invalid { f_0: _, f_1: _, f_2: _ } => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(missing)
+        let invalid = try { f_rich_failure(2u8)?; false } catch {
+            Error_RichProblem { value } => match value {
+                .V_Missing => false
+                .V_Invalid { f_0: message, f_1: data, f_2: count } => message == "error 🦀" && data.len() == 2 && data.view_of()[0] == 0 && data.view_of()[1] == 255 && count == -42
+            }
+            UniffiError { .. } => false
+        }
+        assert(invalid)
+        let panic = try { f_rich_failure(3u8)?; false } catch {
+            Error_RichProblem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic)
+    }
+}

@@ -110,3 +110,54 @@ test "regression later enum allocation failure frees map buffer" {
         assert(Probe.allocated() == 1 && Probe.freed() == 1)
     }
 }
+
+test "declared errors free their Rust buffers" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        Probe.reset(0)
+        let caught = try { f_flat_failure(1u8)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "missing 🦀"
+                .V_Invalid { message: _ } => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(caught && Probe.freed() == 1)
+        Probe.reset(0)
+        let caught = try { f_rich_failure(2u8)?; false } catch {
+            Error_RichProblem { value } => match value {
+                .V_Invalid { f_0: _, f_1: _, f_2: _ } => true
+                .V_Missing => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(caught && Probe.freed() == 1)
+    }
+}
+
+test "regression malformed declared error and unknown status free buffer exactly once" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        for which in 10u8..16u8 {
+            Probe.reset(0)
+            let code = try { f_flat_failure(which)?; 0i8 } catch {
+                Error_FlatProblem { .. } => 99i8
+                UniffiError { code } => code
+            }
+            if which == 13 { assert(code == 9) } else { assert(code == -2) }
+            assert(Probe.freed() == 1)
+        }
+    }
+}
+
+test "regression malformed payload error and unknown status free buffer exactly once" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        for which in 10u8..16u8 {
+            Probe.reset(0)
+            let code = try { f_rich_failure(which)?; 0i8 } catch {
+                Error_RichProblem { .. } => 99i8
+                UniffiError { code } => code
+            }
+            if which == 13 { assert(code == 9) } else { assert(code == -2) }
+            assert(Probe.freed() == 1)
+        }
+    }
+}
