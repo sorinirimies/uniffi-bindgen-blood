@@ -3,6 +3,21 @@ test "add" {
         assert(f_add(4, 5)? == 9)
     }
 }
+test "wide numbers and floats" {
+    provide { UniffiFfi } {
+        assert(f_signed(-9223372036854775807)? == -9223372036854775807)
+        assert(f_unsigned(18446744073709551615)? == 18446744073709551615)
+        assert(f_floats(1.5, 2.25)? == 3.75)
+    }
+}
+test "boolean arguments and results" {
+    provide { UniffiFfi } {
+        assert(f_flip(false)?)
+        assert(!(f_flip(true)?))
+        assert(f_select(true, -10, 20)? == -10)
+        assert(f_select(false, -10, 20)? == 20)
+    }
+}
 test "panic" {
     provide { UniffiFfi } {
         let result = try f_panic_test()

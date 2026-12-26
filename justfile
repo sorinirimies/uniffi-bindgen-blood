@@ -260,7 +260,7 @@ package target:
     nu scripts/ci/build_release.nu {{ target }}
     nu scripts/ci/package.nu {{ target }} --out dist
 
-# ── Git remotes (GitHub = origin, Gitea = gitea-starscream, Codeberg = codeberg; no mirroring) ─────
+# ── Git remotes (origin, gitea-microlab, gitea-starscream, codeberg; no mirroring) ─────
 
 # Push the current branch + tags to every configured remote (continues on failure)
 push-all:

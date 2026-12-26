@@ -1,4 +1,4 @@
-//! Narrow Blood backend for integer and floating point functions.
+//! Narrow Blood backend for scalar functions.
 use crate::bindgen::{BindingGenerator, GenerationSettings};
 use anyhow::{Result, bail, ensure};
 use std::fmt::Write as _;
@@ -24,6 +24,22 @@ fn scalar(ty: &Type) -> Result<&'static str> {
     })
 }
 
+fn ffi_scalar(ty: &Type) -> Result<&'static str> {
+    if matches!(ty, Type::Boolean) {
+        Ok("i8")
+    } else {
+        scalar(ty)
+    }
+}
+
+fn wrapper_scalar(ty: &Type) -> Result<&'static str> {
+    if matches!(ty, Type::Boolean) {
+        Ok("bool")
+    } else {
+        scalar(ty)
+    }
+}
+
 pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     ensure!(
         ci.enum_definitions().is_empty()
@@ -43,12 +59,12 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
         let mut args = Vec::new();
         for (i, arg) in function.arguments().iter().enumerate() {
             ensure!(!arg.is_borrowed(), "borrowed parameters are not supported");
-            args.push(format!("a{i}: {}", scalar(&arg.as_type())?));
+            args.push(format!("a{i}: {}", ffi_scalar(&arg.as_type())?));
         }
         args.push("mut status: RustCallStatus".to_owned());
         let ret = function
             .return_type()
-            .map(scalar)
+            .map(ffi_scalar)
             .transpose()?
             .map_or_else(String::new, |s| format!(" -> {s}"));
         writeln!(
@@ -87,10 +103,16 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
         let mut args = Vec::new();
         let mut names = Vec::new();
         for (i, arg) in function.arguments().iter().enumerate() {
-            args.push(format!("a{i}: {}", scalar(&arg.as_type())?));
-            names.push(format!("a{i}"));
+            let ty = arg.as_type();
+            args.push(format!("a{i}: {}", wrapper_scalar(&ty)?));
+            names.push(if matches!(ty, Type::Boolean) {
+                format!("if a{i} {{ 1 }} else {{ 0 }}")
+            } else {
+                format!("a{i}")
+            });
         }
-        let ret = function.return_type().map(scalar).transpose()?;
+        let ret_type = function.return_type();
+        let ret = ret_type.map(wrapper_scalar).transpose()?;
         let result = ret.map_or_else(String::new, |s| format!(" -> {s}"));
         writeln!(
             out,
@@ -113,8 +135,12 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
             names.join(", ")
         )?;
         out.push_str("    if status.code != 0 {\n        let code = status.code\n        let free_status = empty_status()\n        UniffiFfi.free(move status.error_buf, mut free_status)\n        fail UniffiError { code }\n    }\n");
-        if ret.is_some() {
-            out.push_str("    value\n");
+        if let Some(ty) = ret_type {
+            if matches!(ty, Type::Boolean) {
+                out.push_str("    value != 0\n");
+            } else {
+                out.push_str("    value\n");
+            }
         }
         out.push_str("}\n");
     }
@@ -188,9 +214,18 @@ mod tests {
     }
 
     #[test]
+    fn boolean_uses_i8_ffi_and_bool_wrapper() -> anyhow::Result<()> {
+        let out = generate("namespace demo { boolean flip(boolean value); };")?;
+        assert!(out.contains("fn call_0(a0: i8, mut status: RustCallStatus) -> i8"));
+        assert!(out.contains("pub fn f_flip(a0: bool) -> bool"));
+        assert!(out.contains("if a0 { 1 } else { 0 }"));
+        assert!(out.contains("value != 0"));
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_type_fails_closed() {
         assert!(generate("namespace demo { string greet(string name); };").is_err());
-        assert!(generate("namespace demo { boolean flag(); };").is_err());
         assert!(generate("not valid udl").is_err());
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
         assert!(generate("namespace demo {}; dictionary Point { u32 x; };").is_err());

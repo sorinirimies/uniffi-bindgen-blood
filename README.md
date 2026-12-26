@@ -7,10 +7,11 @@ production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
 ## Supported today
 
 One UniFFI component containing synchronous standalone functions with only
-`u8`–`u64`, `i8`–`i64`, `f32`, `f64`, and `void` in their signatures. The
-prototype rejects unsupported types, declared errors, async functions, records,
-enums, objects, callbacks and multiple components; this includes strings,
-bytes, booleans and containers. It emits `f_<rust_name>` functions requiring
+`bool`, `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, and `void` in their signatures.
+Booleans are lowered to UniFFI's `i8` ABI and lifted back to Blood `bool`.
+The prototype rejects unsupported types, declared errors, async functions,
+records, enums, objects, callbacks and multiple components; this includes
+strings, bytes and containers. It emits `f_<rust_name>` functions requiring
 `UniffiFfi`, with `UniffiError` on mismatch or a Rust call failure. Error code
 `-1` means contract/checksum or pointer-width mismatch; other codes are UniFFI
 status codes. Rust panic messages are discarded, and the error buffer is freed.
@@ -51,12 +52,20 @@ blood check
 blood lint
 ```
 
-The fixture's vendor directory must exist. The two tests exercise addition and
-Rust panic translation. They do not establish ABI correctness on other targets,
-or cover all possible numeric signatures. The Rust tests cover code generation,
+The fixture's vendor directory must exist. The four tests exercise addition,
+wide integers and floats, both boolean values and Rust panic translation. They
+do not establish ABI correctness on other targets or cover all possible scalar
+signatures. The Rust tests cover code generation, boolean ABI conversion,
 unsupported definitions and an empty namespace. `cargo deny check` currently
 fails for `RUSTSEC-2026-0374`: `basic-toml` is unmaintained and is a required
 transitive dependency of UniFFI's Askama backend; no suppression is included.
+
+## Development remotes
+
+`just remotes`, `just setup-remotes` and `just push-all` cover GitHub, both
+Gitea servers and Codeberg; the latter pushes the current branch and tags
+without force and reports any host failures. Configure host credentials before
+pushing. Individual remotes can be inspected with `git remote -v`.
 
 ## Roadmap
 

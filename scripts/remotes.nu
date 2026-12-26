@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # UniFFI Bindgen Blood — One git operation on every remote
 # ──────────────────────────────────────────────────────────────────────────────
-# GitHub (origin), Gitea (gitea-starscream) and Codeberg (codeberg) are independent hosts, no mirroring.
+# GitHub, both Gitea servers and Codeberg are independent hosts, no mirroring.
 # Unconfigured remotes are skipped; a failing remote doesn't stop the others, but
 # the run fails at the end.
 #
@@ -15,8 +15,9 @@
 
 export const REMOTES = {
     origin: "git@github.com:sorinirimies/uniffi-bindgen-blood.git"
+    gitea-microlab: "ssh://git@192.168.1.204:30009/sorin/uniffi-bindgen-blood.git"
     gitea-starscream: "gitea@192.168.1.44:sorin/uniffi-bindgen-blood.git"
-    codeberg: "ssh://git@codeberg.org/sorinirimies/uniffi-bindgen-blood.git"
+    codeberg: "https://codeberg.org/sorinirimies/uniffi-bindgen-blood"
 }
 
 # The wanted remotes that are configured, in REMOTES order.
