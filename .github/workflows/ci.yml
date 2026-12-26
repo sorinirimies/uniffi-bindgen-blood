@@ -37,6 +37,10 @@ jobs:
         run: nu scripts/ci/apt.nu
       - name: Quality gate
         run: nu scripts/ci/quality_gate.nu
+      - name: Install Blood fixture dependencies
+        run: nu scripts/ci/blood_deps.nu
+      - name: Linked Blood fixture (Linux x86-64)
+        run: nu scripts/ci/blood_ci.nu
 
   # The binary ships for all three systems: paths, line endings and process
   # handling differ there.

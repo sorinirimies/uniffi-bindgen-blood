@@ -44,7 +44,13 @@ cdylib and Blood fixture, run `just test-blood` on Linux x86-64 with Blood
 fixture, generates bindings into a temporary package, and runs `blood test`,
 `blood check` and `blood lint` with an isolated store. The temporary package
 is removed even on failure; Cargo's fixture build cache remains under
-`target/blood-fixture`. This separate command is not yet run by CI.
+`target/blood-fixture`. GitHub, Gitea and Forgejo CI are configured to run the
+same fixture on Linux x86-64 using `nu scripts/ci/blood_ci.nu`. The script
+fetches the official 0.0.23 archive, checks the committed SHA-256 before
+extracting, and removes the compiler afterwards. CI runners need Linux x86-64,
+network access and Clang 16+; unsupported runners fail rather than skip. The
+workflow change has been exercised locally, but hosted and self-hosted CI runs
+have not yet been verified.
 
 The five linked tests exercise addition, integer boundaries, floating-point
 arguments and returns, void returns, both boolean values and Rust panic
@@ -64,9 +70,10 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 ## Roadmap
 
 - Make the ABI representation portable and verify it on every supported target.
-- Add strings, buffers, errors, records, objects, callbacks, async and multiple
-  components with real linked tests and precise ownership semantics.
 - Resolve the upstream `basic-toml` advisory before publishing.
-- Run an upstream UniFFI fixture suite and add `just test-blood` to CI with a
-  pinned, verified Blood toolchain. The command is currently verified locally
-  on Linux x86-64 only.
+- Add owned strings and bytes with allocation, overflow and lifetime checks,
+  then records, containers and errors; verify every type through linked tests.
+- Add objects, callbacks, async and multiple components with explicit lifetime
+  and thread-safety tests.
+- Run an upstream UniFFI fixture suite; the pinned CI fixture currently covers
+  only scalars and is locally verified on Linux x86-64.

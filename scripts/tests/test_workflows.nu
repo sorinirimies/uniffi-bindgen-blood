@@ -31,6 +31,16 @@ def "test workflows: both hosts have the same workflows" [] {
     assert equal $gh (workflows ".gitea" | where $it != "actions-update.yml")
 }
 
+def "test workflows: both hosts run the linked blood fixture in the gate" [] {
+    for host in [".github" ".gitea"] {
+        let steps = (open (root | path join $host workflows ci.yml)).jobs.gate.steps
+        let commands = ($steps | each {|step| $step.run? | default "" })
+        let deps = ($commands | enumerate | where item == "nu scripts/ci/blood_deps.nu" | get -o index.0)
+        let fixture = ($commands | enumerate | where item == "nu scripts/ci/blood_ci.nu" | get -o index.0)
+        assert ($deps != null and $fixture != null and $deps < $fixture) $"($host) installs Clang before the fixture"
+    }
+}
+
 def "test workflows: gitea bumps its actions nightly" [] {
     assert equal (cron ".gitea" "actions-update.yml") ["45 2 * * *"]
     assert (root | path join ".github" "dependabot.yml" | path exists) "GitHub uses Dependabot"

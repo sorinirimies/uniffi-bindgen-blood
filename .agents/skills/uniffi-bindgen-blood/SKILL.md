@@ -16,7 +16,10 @@ booleans and Rust panic handling on Linux x86-64 only; the full UniFFI fixture
 suite and other platforms remain unverified. `just test-blood` creates an
 isolated temporary package and fresh `--db` (Blood stores bind to a checkout
 root), removes it on success and failure, and caches the Rust fixture under
-`target/blood-fixture`. It is not yet a CI gate. `cargo deny check` has failed
-on upstream RUSTSEC-2026-0374.
+`target/blood-fixture`. GitHub, Gitea and Forgejo CI are configured to run
+`nu scripts/ci/blood_ci.nu`, which downloads and verifies the pinned official
+archive before executing it; the new workflow has only been verified locally,
+not on hosted or self-hosted CI. `cargo deny check` has failed on upstream
+RUSTSEC-2026-0374.
 `just push-all` uses `scripts/remotes.nu` for GitHub, both Gitea servers and
 Codeberg; inspect each remote's history and never force-push over work.
