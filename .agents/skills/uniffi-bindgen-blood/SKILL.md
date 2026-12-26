@@ -39,9 +39,9 @@ isolated temporary package and fresh `--db` (Blood stores bind to a checkout
 root), removes it on success and failure, and caches the Rust fixture under
 `target/blood-fixture`. GitHub, Gitea and Forgejo CI are configured to run
 `nu scripts/ci/blood_ci.nu`, which downloads and verifies the pinned official
-archive before executing it. GitHub CI passed for commit `5c47245`, including
-18 linked and 6 ownership tests. The new enum/map increment passed 26 linked and
-7 ownership tests locally and under Blood ASan. CI for this increment and Gitea/Forgejo execution remain unverified. `cargo deny check` has failed on
+archive before executing it. GitHub CI passed for enum/map implementation commit `726df72` (run 51988225880).
+The increment passed 26 linked and 7 ownership tests locally and under Blood
+ASan. Gitea/Forgejo CI execution remains unverified. `cargo deny check` has failed on
 upstream RUSTSEC-2026-0374.
 `just push-all` uses `scripts/remotes.nu` for GitHub, both Gitea servers and
 Codeberg; inspect each remote's history and never force-push over work.
