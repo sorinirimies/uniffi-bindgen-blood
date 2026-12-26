@@ -9,10 +9,11 @@ production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
 One UniFFI component containing synchronous standalone functions with `bool`,
 `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, owned `String`, owned `Vec<u8>`
 (UniFFI `bytes`), and `void` in their signatures. Nested `Option` and `Vec`
-values are generated recursively when their leaf is `bool`, an unsigned
-integer, `String`, or `bytes`. Nested signed integers and floats, maps, records,
-enums, objects, callbacks, declared errors, async functions and multiple
-components are rejected. Only representative nested shapes have been linked
+values are generated recursively for numeric and boolean scalars, `String`,
+`bytes`, and supported records. Records may have nested owned fields; generated
+Blood types use `Record_<name>` with `f_<field>` fields. Empty, recursive,
+remote and method-bearing records are rejected, as are maps, enums, objects,
+callbacks, declared errors, async functions and multiple components. Only representative nested shapes have been linked
 tested; support does not establish that every nesting depth works in Blood
 0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
 lower to UniFFI's `i8` ABI. Borrowed bytes are not supported.
@@ -93,16 +94,18 @@ extracting, and removes the compiler afterwards. CI runners need Linux x86-64,
 network access and Clang 16+; unsupported runners fail rather than skip. The
 workflow passed on GitHub for commit `65a332e`, including fifteen main and five
 ownership-probe linked tests. The recursive container tests also passed locally.
-Gitea and Forgejo execution has not yet been verified.
+Gitea and Forgejo execution has not yet been verified. This increment was locally
+verified with 18 main and 6 ownership-probe tests; the previous GitHub run did
+not include the new record tests.
 
 The linked fixture exercises scalar boundaries, booleans, empty and Unicode
 strings (including NUL), empty and arbitrary bytes, multiple owned inputs and
-Rust panics, and recursive representative unsigned, boolean, string and byte containers. Golden and negative
+Rust panics, nested records with owned fields, and recursive representative signed, floating-point, unsigned, boolean, string and byte containers. Golden and negative
 tests cover wire prefixes, truncated, negative and trailing lengths, invalid
 option tags and invalid UTF-8. A separate linked fixture
 intercepts real Rust allocator/free calls to verify cleanup on the second and
 third allocation failures and that copied, malformed and panic buffers are freed.
-Fifteen main and five ownership-probe linked tests also passed with Blood's
+All eighteen main and six ownership-probe linked tests also passed with Blood's
 `--asan` mode on Linux x86-64; this is not a leak proof for uninstrumented Rust
 internals.
 Local Blood tests were run on Linux x86-64; other ABIs and fetched-package
@@ -122,7 +125,7 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 
 - Make the ABI representation portable and verify it on every supported target.
 - Resolve the upstream `basic-toml` advisory before publishing.
-- Add nested signed and floating-point codecs, maps, records and typed errors,
+- Add maps, enums and typed errors, and broaden record coverage,
   with linked and malformed-wire tests for each type. Verify deeper container
   ownership and independent package consumption with Blood 0.0.23.
 - Verify strings and bytes in a separately consumed Blood package and on another ABI;
@@ -130,4 +133,4 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 - Add objects, callbacks, async and multiple components with explicit lifetime
   and thread-safety tests.
 - Run an upstream UniFFI fixture suite; the pinned CI fixture currently covers
-  only scalars, owned strings/bytes and representative recursive containers on Linux x86-64.
+  only scalars, owned strings/bytes, representative records and recursive containers on Linux x86-64.

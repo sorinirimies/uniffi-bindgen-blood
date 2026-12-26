@@ -83,3 +83,15 @@ test "regression container allocation failure frees earlier input" {
         assert(Probe.allocated() == 1 && Probe.freed() == 1)
     }
 }
+
+test "regression later record allocation failure frees first buffer" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let first = Record_Person { f_name: "one", f_address: Record_Address { f_city: "city", f_postcode: 1u32 }, f_flags: Vec.new<bool>(), f_note: .None, f_payload: Vec.new<u8>() }
+        let second = Record_Person { f_name: "two", f_address: Record_Address { f_city: "city", f_postcode: 2u32 }, f_flags: Vec.new<bool>(), f_note: .None, f_payload: Vec.new<u8>() }
+        Probe.reset(2)
+        let result = try f_compare_persons(first, second)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 9)
+        assert(Probe.allocated() == 1 && Probe.freed() == 1)
+    }
+}

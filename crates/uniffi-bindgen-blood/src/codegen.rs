@@ -56,11 +56,25 @@ fn is_owned(ty: &Type) -> bool {
 pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     ensure!(
         ci.enum_definitions().is_empty()
-            && ci.record_definitions().is_empty()
             && ci.object_definitions().is_empty()
             && ci.callback_interface_definitions().is_empty(),
-        "records, enums, objects and callbacks are not supported"
+        "enums, objects and callbacks are not supported"
     );
+    for record in ci.record_definitions() {
+        containers::validate(ci, &record.as_type(), &mut Vec::new())?;
+    }
+    for function in ci.function_definitions() {
+        for ty in function
+            .arguments()
+            .iter()
+            .map(AsType::as_type)
+            .chain(function.return_type().cloned())
+        {
+            if containers::is_container(&ty) {
+                containers::validate(ci, &ty, &mut Vec::new())?;
+            }
+        }
+    }
     let has_owned = component_has_owned(ci);
     let mut out = String::from(include_str!("runtime.blood"));
     if has_owned {
@@ -74,7 +88,7 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
                 .map(|arg| arg.as_type())
                 .chain(f.return_type().cloned())
         });
-        out.push_str(&containers::render(types)?);
+        out.push_str(&containers::render(ci, types)?);
     }
     out.push_str("\npub extern service UniffiFfi {\n");
     for (index, function) in ci.function_definitions().iter().enumerate() {
@@ -414,12 +428,45 @@ mod tests {
     }
 
     #[test]
+    fn record_fields_and_nested_numeric_codecs_are_generated() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { sequence<Person> echo(sequence<Person> value); }; dictionary Person { string name; i16 age; Address home; }; dictionary Address { string city; double latitude; };",
+        )?;
+        assert!(out.contains("pub struct Record_Person"));
+        assert!(out.contains("pub f_home: Record_Address"));
+        assert!(out.contains("write_record_Address(mut out, value.f_home)?"));
+        assert!(out.contains("std.f64.from_bits(read_u64(bytes, mut offset)?)"));
+        assert!(out.contains("read_u16(bytes, mut offset)?.to_i16()"));
+        assert!(out.contains("decode_sequence_record_Person(copy_owned(move value)?)?"));
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_and_recursive_records_fail_closed() {
+        assert!(
+            generate("namespace demo { Empty echo(Empty value); }; dictionary Empty {};").is_err()
+        );
+        assert!(
+            generate("namespace demo { Node echo(Node value); }; dictionary Node { Node? next; };")
+                .is_err()
+        );
+        assert!(generate("namespace demo {}; dictionary Foo { Foo? next; };").is_err());
+    }
+
+    #[test]
     fn unsupported_type_fails_closed() {
-        assert!(generate("namespace demo { sequence<i32> greet(); };").is_err());
+        assert!(
+            generate("namespace demo { sequence<Test> greet(); }; enum Test { \"x\" }; ").is_err()
+        );
         assert!(generate("not valid udl").is_err());
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
-        assert!(generate("namespace demo {}; dictionary Point { u32 x; };").is_err());
+        assert!(
+            generate(
+                "namespace demo {}; dictionary Point { sequence<Test> x; }; enum Test { \"x\" };"
+            )
+            .is_err()
+        );
     }
 
     #[test]

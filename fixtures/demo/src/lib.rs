@@ -104,3 +104,45 @@ fn echo_chunks(value: Vec<Vec<u8>>) -> Vec<Vec<u8>> { value }
 fn echo_deep(value: Vec<Option<Vec<String>>>) -> Vec<Option<Vec<String>>> { value }
 #[uniffi::export]
 fn echo_double_optional(value: Option<Option<u64>>) -> Option<Option<u64>> { value }
+
+#[derive(uniffi::Record)]
+struct Address {
+    city: String,
+    postcode: u32,
+}
+
+#[derive(uniffi::Record)]
+struct Person {
+    name: String,
+    address: Address,
+    flags: Vec<bool>,
+    note: Option<String>,
+    payload: Vec<u8>,
+}
+
+#[uniffi::export]
+fn echo_person(value: Person) -> Person { value }
+
+#[uniffi::export]
+fn echo_people(value: Vec<Person>) -> Vec<Person> { value }
+
+#[uniffi::export]
+fn maybe_address(value: Option<Address>) -> Option<Address> { value }
+
+#[derive(uniffi::Record)]
+struct Numbers {
+    small: i8,
+    medium: i16,
+    signed: i32,
+    wide: i64,
+    single: f32,
+    double: f64,
+}
+#[uniffi::export]
+fn echo_numbers(value: Numbers) -> Numbers { value }
+#[uniffi::export]
+fn echo_i32_list(value: Vec<i32>) -> Vec<i32> { value }
+#[uniffi::export]
+fn echo_optional_f64(value: Option<f64>) -> Option<f64> { value }
+#[uniffi::export]
+fn compare_persons(_first: Person, _second: Person) -> bool { true }

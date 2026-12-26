@@ -254,3 +254,64 @@ test "deep recursive values and none" {
         assert(f_echo_double_optional(.Some(.Some(18446744073709551615u64)))? is .Some(.Some(18446744073709551615u64)))
     }
 }
+
+test "records with nested owned fields round trip" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let flags = Vec.new<bool>(); flags.push(true); flags.push(false)
+        let payload = Vec.new<u8>(); payload.push(0u8); payload.push(255u8)
+        let address = Record_Address { f_city: "東京\0é", f_postcode: 12345u32 }
+        let person = Record_Person { f_name: "Alice", f_address: address, f_flags: flags, f_note: .Some("note"), f_payload: payload }
+        let result = f_echo_person(person)?
+        assert(result.f_name == "Alice")
+        assert(result.f_address.f_city == "東京\0é" && result.f_address.f_postcode == 12345u32)
+        assert(result.f_flags.len() == 2 && result.f_flags.view_of()[0] && !(result.f_flags.view_of()[1]))
+        assert(result.f_note is .Some("note"))
+        assert(result.f_payload.len() == 2 && result.f_payload.view_of()[1] == 255u8)
+        let people = Vec.new<Record_Person>(); people.push(person)
+        let returned = f_echo_people(people)?
+        assert(returned.len() == 1 && returned.view_of()[0].f_name == "Alice")
+        let second = Record_Address { f_city: "東京\0é", f_postcode: 12345u32 }
+        let some = f_maybe_address(.Some(second))?
+        let .Some(actual) = some else { assert(false); return }
+        assert(actual.f_city == "東京\0é")
+        assert(f_maybe_address(.None)? is .None)
+    }
+}
+
+test "record wire rejects malformed and trailing data" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_maybe_address(.None)? is .None)
+        let address = Record_Address { f_city: "A", f_postcode: 0x12345678u32 }
+        let wire = encode_record_Address(address)?
+        assert(wire.len() == 9 && wire.view_of()[3] == 1 && wire.view_of()[4] == 65 && wire.view_of()[5] == 0x12 && wire.view_of()[8] == 0x78)
+        let truncated = Vec.new<u8>(); truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8); truncated.push(65u8)
+        assert((try decode_record_Address(truncated)).is_err())
+        let invalid = Vec.new<u8>(); invalid.push(0u8); invalid.push(0u8); invalid.push(0u8); invalid.push(1u8); invalid.push(255u8)
+        assert((try decode_record_Address(invalid)).is_err())
+        wire.push(0u8)
+        assert((try decode_record_Address(wire)).is_err())
+        // A valid owned name followed by invalid UTF-8 in the nested address.
+        let partial = Vec.new<u8>()
+        partial.push(0u8); partial.push(0u8); partial.push(0u8); partial.push(1u8); partial.push(65u8)
+        partial.push(0u8); partial.push(0u8); partial.push(0u8); partial.push(1u8); partial.push(255u8)
+        assert((try decode_record_Person(partial)).is_err())
+    }
+}
+
+test "record and nested signed floats preserve wire bits" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let values = Record_Numbers { f_small: -128i8, f_medium: -32768i16, f_signed: -2147483648i32, f_wide: -9223372036854775807i64, f_single: std.f32.from_bits(0x80000000u32), f_double: std.f64.from_bits(0x7ff0000000000000u64) }
+        let wire = encode_record_Numbers(values)?
+        assert(wire.view_of()[0] == 128 && wire.view_of()[1] == 128 && wire.view_of()[2] == 0)
+        assert(wire.view_of()[3] == 128 && wire.view_of()[7] == 128)
+        let result = f_echo_numbers(values)?
+        assert(result.f_small == -128i8 && result.f_medium == -32768i16 && result.f_signed == -2147483648i32 && result.f_wide == -9223372036854775807i64)
+        assert(result.f_single.to_bits() == 0x80000000u32 && result.f_double.to_bits() == 0x7ff0000000000000u64)
+        let signed = Vec.new<i32>(); signed.push(-2147483648i32); signed.push(-1i32); signed.push(2147483647i32)
+        let returned = f_echo_i32_list(signed)?
+        assert(returned.view_of()[0] == -2147483648i32 && returned.view_of()[1] == -1i32 && returned.view_of()[2] == 2147483647i32)
+        let value = f_echo_optional_f64(.Some(std.f64.from_bits(0x7ff8000000000042u64)))?
+        let .Some(nan) = value else { assert(false); return }
+        assert(nan.to_bits() == 0x7ff8000000000042u64)
+    }
+}
