@@ -3,7 +3,7 @@ name: uniffi-bindgen-blood
 description: Work on this experimental UniFFI to Blood generator.
 ---
 
-Read the workspace README first. One component with synchronous numeric,
+Read the workspace README first. One component with standalone numeric,
 boolean, owned string/byte, nested Option/Vec, supported maps, and non-recursive
 local records and enums with supported fields are supported. Concrete local
 objects support synchronous constructors, methods and direct arguments/results.
@@ -18,7 +18,15 @@ keys. Empty, recursive, remote and method-bearing records, recursive, remote,
 non-exhaustive and method-bearing enums and other complex types remain
 unsupported; only representative nesting was linked tested. Declared local,
 non-recursive flat and payload errors are supported only as function failures,
-not ordinary values.
+not ordinary values. Supported standalone async functions use blocking Linux-only
+wrappers, `UniffiBloodAsync`, the generated `uniffi_blood_async.c`, and pthread.
+Async inputs are limited to `u8`, `u32` and `String`, with `u32`, `String` or
+void returns and supported declared errors; other signatures fail closed. The C
+continuation only wakes a pthread waiter; it must never enter Blood on a Rust
+worker. `Wake` requires another poll; `Ready` requires complete, then free once.
+No cancellation or timeout is exposed. Async object handles/methods remain
+rejected. Only Linux x86-64 local-package use is verified, not concurrent
+callers or fetched packages.
 Record types use `Record_<name>` and `f_<field>`. Enums use `Enum_<name>`,
 `V_<variant>` and positional `f_0`, `f_1`, etc. fields.
 Booleans lower to UniFFI `i8`, not C or Blood `bool`; verify both true and false through a reached
@@ -47,7 +55,9 @@ Run `just check-all`, `cargo deny check`, and `just test-blood` with Blood
 booleans, owned values, nested records, recursive containers, wire errors and Rust panic handling on
 Linux x86-64 only. The separate ownership probe intercepts real allocator/free calls and
 injects failures, including a failed second object clone after buffer staging.
-Negative compiler fixtures verify rejection of leaks and double-close; linked
+The async fixture verifies immediate and worker-thread wake, owned return,
+typed error and panic; a native interceptor checks wake/ready and exactly-once
+complete/free, including invalid-continuation cleanup. Negative compiler fixtures verify rejection of leaks and double-close; linked
 drop-count tests cover direct inputs/results, methods, declared errors and panic.
 Only local Linux x86-64 object use is verified; fetched packages and cross-thread
 behavior are not. The full UniFFI fixture suite and other platforms remain
@@ -57,8 +67,9 @@ root), removes it on success and failure, and caches the Rust fixture under
 `target/blood-fixture`. GitHub, Gitea and Forgejo CI are configured to run
 `nu scripts/ci/blood_ci.nu`, which downloads and verifies the pinned official
 archive before executing it. GitHub CI passed for concrete-object implementation commit `1be1e5f` (run 51991451753), including 29 main and 11 ownership tests.
-The object increment passed 29 linked and 11 ownership tests locally,
-also with Blood ASan. Gitea/Forgejo CI execution remains unverified. `cargo deny check` has failed on
+The async increment passed 31 linked and 13 ownership tests locally with Blood
+ASan; the ownership suite also passed Blood TSan, without an instrumented Rust
+cdylib. Gitea/Forgejo CI execution remains unverified. `cargo deny check` has failed on
 upstream RUSTSEC-2026-0374.
 `just push-all` uses `scripts/remotes.nu` for GitHub, both Gitea servers and
 Codeberg; inspect each remote's history and never force-push over work.

@@ -579,3 +579,43 @@ test "object clone method inputs results failures and drop lifecycle" {
         assert(f_object_drop_count()? == before + 1)
     }
 }
+
+test "async immediate worker and void futures" {
+    provide { UniffiFfi, UniffiBloodAsync } {
+        let before = f_async_drop_count()?
+        assert(f_async_immediate(5u32)? == 6u32)
+        assert(f_async_worker(5u32)? == 7u32)
+        f_async_void()?
+        assert(f_async_drop_count()? == before + 3u32)
+    }
+}
+
+test "async owned values typed failure and panic" {
+    provide { UniffiFfi, UniffiBloodAsync, UniffiBloodCopy } {
+        let before = f_async_drop_count()?
+        assert(f_async_owned("nul\0café 🦀")? == "nul\0café 🦀")
+        assert(f_async_error(0u8)? == "ok")
+        let flat = try { f_async_flat_error(1u8)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "missing 🦀"
+                .V_Invalid { message: _ } => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(flat)
+        let invalid = try { f_async_error(2u8)?; false } catch {
+            Error_RichProblem { value } => match value {
+                .V_Missing => false
+                .V_Invalid { f_0: message, f_1: data, f_2: count } => message == "error 🦀" && data.len() == 2 && count == -42
+            }
+            UniffiError { .. } => false
+        }
+        assert(invalid)
+        let panic = try { f_async_error(3u8)?; false } catch {
+            Error_RichProblem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic)
+        assert(f_async_drop_count()? == before + 5u32)
+    }
+}

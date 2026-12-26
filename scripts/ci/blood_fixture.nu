@@ -58,10 +58,12 @@ export def instrument_bindings [source: string] {
     let rich_failure = '"uniffi_demo_fn_func_rich_failure"'
     let clone = '"uniffi_demo_fn_clone_counter"'
     let object_free = '"uniffi_demo_fn_free_counter"'
-    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) or not ($source | str contains $clone) or not ($source | str contains $object_free) {
+    let future_complete = '"ffi_demo_rust_future_complete_u32"'
+    let future_free = '"ffi_demo_rust_future_free_u32"'
+    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) or not ($source | str contains $clone) or not ($source | str contains $object_free) or not ($source | str contains $future_complete) or not ($source | str contains $future_free) {
         error make {msg: "fixture bindings missing expected RustBuffer or failure exports"}
     }
-    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"' | str replace --all $clone '"uniffi_test_object_clone"' | str replace --all $object_free '"uniffi_test_object_free"'
+    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"' | str replace --all $clone '"uniffi_test_object_clone"' | str replace --all $object_free '"uniffi_test_object_free"' | str replace --all $future_complete '"uniffi_test_future_complete"' | str replace --all $future_free '"uniffi_test_future_free"'
 }
 
 export def run_ownership_probe [root: path, workspace: path] {
@@ -77,6 +79,10 @@ export def run_ownership_probe [root: path, workspace: path] {
     let generated = ($package | path join demo.blood)
     let source = (open --raw $generated | instrument_bindings $in)
     $source | save --force $generated
+    let async_source = ($package | path join uniffi_blood_async.c)
+    let async_text = (open --raw $async_source)
+    if not ($async_text | str contains "ffi_demo_rust_future_poll_u32") { error make {msg: "fixture missing u32 poll"} }
+    $async_text | str replace --all "ffi_demo_rust_future_poll_u32" "uniffi_test_future_poll" | save --force $async_source
     cd $package
     $env.LD_LIBRARY_PATH = (loader_path ($package | path join vendor) ($env.LD_LIBRARY_PATH? | default ""))
     ^blood --db ($workspace | path join ownership-store) test

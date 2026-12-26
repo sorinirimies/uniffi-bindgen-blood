@@ -260,3 +260,70 @@ fn object_drop_count() -> u32 { OBJECT_DROPS.load(std::sync::atomic::Ordering::S
 fn two_counter_values(a: std::sync::Arc<Counter>, b: std::sync::Arc<Counter>, label: String) -> u32 {
     a.value + b.value + label.len() as u32
 }
+
+static ASYNC_DROPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+struct AsyncDrop;
+impl Drop for AsyncDrop {
+    fn drop(&mut self) { ASYNC_DROPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+}
+#[uniffi::export]
+fn async_drop_count() -> u32 { ASYNC_DROPS.load(std::sync::atomic::Ordering::SeqCst) }
+#[uniffi::export]
+async fn async_immediate(value: u32) -> u32 { let _drop = AsyncDrop; value + 1 }
+#[uniffi::export]
+async fn async_void() { let _drop = AsyncDrop; }
+#[uniffi::export]
+async fn async_worker(value: u32) -> u32 {
+    use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, task::Poll};
+    let _drop = AsyncDrop;
+    let ready = Arc::new(AtomicBool::new(false));
+    let mut started = false;
+    std::future::poll_fn(move |cx| {
+        if ready.load(Ordering::Acquire) { return Poll::Ready(value + 2); }
+        if !started {
+            started = true;
+            let flag = Arc::clone(&ready);
+            let waker = cx.waker().clone();
+            std::thread::spawn(move || { flag.store(true, Ordering::Release); waker.wake(); });
+        }
+        Poll::Pending
+    }).await
+}
+#[uniffi::export]
+async fn async_owned(value: String) -> String { let _drop = AsyncDrop; value }
+#[uniffi::export]
+async fn async_error(which: u8) -> Result<String, RichProblem> {
+    let _drop = AsyncDrop;
+    rich_failure(which)
+}
+
+static RELEASE_ASYNC_WORKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[uniffi::export]
+fn async_release_worker() { RELEASE_ASYNC_WORKER.store(true, std::sync::atomic::Ordering::Release); }
+#[uniffi::export]
+async fn async_gated_worker() -> u32 {
+    use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, task::Poll};
+    let _drop = AsyncDrop;
+    RELEASE_ASYNC_WORKER.store(false, Ordering::Release);
+    let ready = Arc::new(AtomicBool::new(false));
+    let mut started = false;
+    std::future::poll_fn(move |cx| {
+        if ready.load(Ordering::Acquire) { return Poll::Ready(42); }
+        if !started {
+            started = true;
+            let flag = Arc::clone(&ready);
+            let waker = cx.waker().clone();
+            std::thread::spawn(move || {
+                while !RELEASE_ASYNC_WORKER.load(Ordering::Acquire) { std::thread::yield_now(); }
+                flag.store(true, Ordering::Release);
+                waker.wake();
+            });
+        }
+        Poll::Pending
+    }).await
+}
+#[uniffi::export]
+async fn async_flat_error(which: u8) -> Result<u32, FlatProblem> {
+    let _drop = AsyncDrop;
+    flat_failure(which)
+}

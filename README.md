@@ -6,8 +6,8 @@ production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
 
 ## Supported today
 
-One UniFFI component containing synchronous standalone functions and concrete
-local objects, with `bool`,
+One UniFFI component containing standalone functions and concrete local objects,
+with blocking wrappers for supported standalone Rust async functions, and `bool`,
 `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, owned `String`, owned `Vec<u8>`
 (UniFFI `bytes`), and `void` in their signatures. Nested `Option` and `Vec`
 values are generated recursively for numeric and boolean scalars, `String`,
@@ -18,7 +18,7 @@ fields `f_0`, `f_1`, etc. Maps use Blood `Map<K, V>` with string, boolean or
 signed/unsigned integer keys and supported values. Empty, recursive, remote and
 method-bearing records, recursive, remote, non-exhaustive and method-bearing
 enums, unsupported map keys, nested objects, object traits and callbacks, async
-functions and multiple components are rejected. Local, non-recursive declared error enums
+object methods/handles and multiple components are rejected. Local, non-recursive declared error enums
 are supported as function failures, but not as ordinary values or nested fields. Only representative nested shapes have
 been linked tested; support does not establish that every nesting depth works
 in Blood 0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
@@ -29,7 +29,8 @@ byte or supported container arguments or results also require `UniffiBloodCopy`.
 They fail with `UniffiError`:
 `-1` is contract/checksum or pointer-width mismatch; `-2` is malformed buffer,
 invalid UTF-8 or an oversized byte vector; other values are UniFFI call status
-codes. A function declaring a UniFFI error additionally fails with
+codes; `-3` means the native async waiter failed or received an invalid poll code.
+A function declaring a UniFFI error additionally fails with
 `Error_<name> { value: Enum_<name> }` and requires both `UniffiFfi` and
 `UniffiBloodCopy`, even if its ordinary arguments and result are scalar. Use
 Blood's `try { ...? } catch { Error_<name> { value } => ..., UniffiError { code } => ... }`
@@ -60,6 +61,26 @@ that Rust-owned buffer is live. This representation has only been linked and
 exercised on Linux x86-64; other 64-bit ABIs remain unverified. The public
 `UniffiFfi` and `UniffiBloodCopy` services are raw FFI seams; callers must use
 the wrappers, not invoke the services directly.
+
+## Rust async functions
+
+Supported standalone Rust async functions accept `u8`, `u32` and `String`
+inputs and return `u32`, `String` or `void`, with supported declared errors.
+Other async signatures fail closed. They generate **blocking** Blood wrappers;
+do not call them on a UI thread. The generator writes `uniffi_blood_async.c`;
+add it to `Link.c_sources`, link `pthread`, grant `uniffi_blood_wait_*`, and provide the
+`UniffiBloodAsync` service alongside the other required services. The waiter
+uses Linux pthreads and a native continuation; Rust worker threads never enter
+Blood. It polls on `Wake`, completes on `Ready`, then frees the future exactly
+once. It has no exposed cancellation or timeout: a future that never wakes can
+block indefinitely. External pthread cancellation is unsupported: the waiter
+defers cancellation to avoid a dangling continuation, but cancellation after the
+wait can leak the future. Async functions needing a particular Rust runtime must have
+that runtime available in their library; this generator does not create one.
+Async object methods, object arguments/results, and foreign callbacks remain
+rejected. Only Linux x86-64 local-package use is verified, not other ABIs,
+fetched packages, or concurrent callers. The C waiter deliberately refuses to
+compile on other operating systems.
 
 ## Concrete objects and ownership
 
@@ -107,8 +128,9 @@ Blood's FFI service; the consuming `package.blood` must list the generated
 symbols under `ffi.symbols` and configure the native library in `Ffi.linux`,
 `Ffi.macos` or `Ffi.windows`. When signatures contain owned strings, bytes or
 supported containers, or declared errors, the CLI also writes `uniffi_blood_copy.c`; include it in `Link.c_sources` and
-add `"uniffi_blood_copy_*"` to `ffi.symbols`. For example, on the verified
-Linux target:
+add `"uniffi_blood_copy_*"` to `ffi.symbols`. Async signatures also require
+`uniffi_blood_async.c`, `"uniffi_blood_wait_*"`, and `UniffiBloodAsync` as
+described above. For example, on the verified Linux target:
 
 ```blood
 ffi: Ffi {
@@ -156,11 +178,15 @@ types, and both flat and payload declared errors, distinguished from Rust panics
 Golden and negative tests cover tags, duplicate keys, invalid UTF-8, truncated,
 negative and trailing lengths. A separate linked fixture intercepts real Rust
 allocator/free calls to verify cleanup on allocation failures and that copied,
-malformed, declared-error and panic buffers are freed. Locally, 29 main and 11
+malformed, declared-error and panic buffers are freed. Locally, 31 main and 13
 ownership-probe linked tests passed on Linux x86-64, also with Blood's
-AddressSanitizer mode. These tests are not a leak proof for uninstrumented Rust
-internals.
-Local Blood tests were run on Linux x86-64; other ABIs and fetched-package
+AddressSanitizer mode; the ownership suite additionally passed Blood's
+ThreadSanitizer mode. The Rust cdylib was not sanitizer-instrumented, so these
+runs are not a race or leak proof for its internals.
+The async fixture exercises immediate and worker-thread wakeups, void and owned
+returns, typed failures and panic. A native interceptor verifies ready versus
+wake, complete/free counts and cleanup on an invalid continuation. Local Blood
+tests were run on Linux x86-64; other ABIs and fetched-package
 consumption remain unverified. Rust tests cover signatures, staging, cleanup
 generation, unsupported definitions and an empty namespace. `cargo deny check`
 currently fails for `RUSTSEC-2026-0374`: `basic-toml` is unmaintained and is a required
@@ -183,7 +209,7 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 - Verify strings and bytes in a separately consumed Blood package and on another ABI;
   use allocator instrumentation and ASan beyond the existing Linux fixture.
 - Expand object coverage to nested handles, trait interfaces, fetched packages
-  and threads with explicit lifetime and thread-safety tests. Add callbacks, async
-  and multiple components.
+  and threads with explicit lifetime and thread-safety tests. Add callbacks,
+  async object support, cancellation, timeouts and multiple components.
 - Run an upstream UniFFI fixture suite; the pinned CI fixture currently covers
   only scalars, owned strings/bytes, representative records and recursive containers on Linux x86-64.

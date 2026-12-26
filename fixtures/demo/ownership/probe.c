@@ -79,3 +79,59 @@ void uniffi_test_object_free(uint64_t handle, RustCallStatus *status) {
     object_frees++;
     uniffi_demo_fn_free_counter(handle, status);
 }
+
+/* Intercept the real u32 future ABI, retaining no waiter pointers after forwarding. */
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+typedef void (*Continuation)(uint64_t, int8_t);
+extern void ffi_demo_rust_future_poll_u32(uint64_t, Continuation, uint64_t);
+extern uint32_t ffi_demo_rust_future_complete_u32(uint64_t, RustCallStatus *);
+extern void ffi_demo_rust_future_free_u32(uint64_t);
+extern void uniffi_demo_fn_func_async_release_worker(RustCallStatus *);
+static _Thread_local uint64_t future_polls, future_completes, future_frees;
+static _Thread_local int future_mode;
+static _Atomic uint64_t worker_callbacks, ready_callbacks, wake_callbacks;
+struct ContinuationContext { Continuation next; uint64_t data; pthread_t caller; };
+static void future_callback(uint64_t data, int8_t result) {
+    struct ContinuationContext *ctx = (struct ContinuationContext *)(uintptr_t)data;
+    Continuation next = ctx->next;
+    uint64_t original = ctx->data;
+    if (!pthread_equal(ctx->caller, pthread_self())) atomic_fetch_add(&worker_callbacks, 1);
+    if (result == 0) atomic_fetch_add(&ready_callbacks, 1);
+    if (result == 1) atomic_fetch_add(&wake_callbacks, 1);
+    free(ctx);
+    next(original, result);
+}
+void uniffi_test_future_reset(uint64_t mode) {
+    future_polls = future_completes = future_frees = 0;
+    atomic_store(&worker_callbacks, 0); atomic_store(&ready_callbacks, 0); atomic_store(&wake_callbacks, 0);
+    future_mode = (int)mode;
+}
+uint64_t uniffi_test_future_polls(void) { return future_polls; }
+uint64_t uniffi_test_future_completes(void) { return future_completes; }
+uint64_t uniffi_test_future_frees(void) { return future_frees; }
+uint64_t uniffi_test_worker_callbacks(void) { return atomic_load(&worker_callbacks); }
+uint64_t uniffi_test_ready_callbacks(void) { return atomic_load(&ready_callbacks); }
+uint64_t uniffi_test_wake_callbacks(void) { return atomic_load(&wake_callbacks); }
+void uniffi_test_future_poll(uint64_t future, Continuation callback, uint64_t data) {
+    future_polls++;
+    if (future_mode == 1) { callback(data, 9); return; } /* malformed continuation */
+    struct ContinuationContext *ctx = malloc(sizeof(*ctx));
+    if (ctx == NULL) abort(); /* test fixture only */
+    *ctx = (struct ContinuationContext){callback, data, pthread_self()};
+    ffi_demo_rust_future_poll_u32(future, future_callback, (uint64_t)(uintptr_t)ctx);
+    if (future_mode == 2) {
+        RustCallStatus status = {0};
+        uniffi_demo_fn_func_async_release_worker(&status);
+        if (status.code != 0) abort();
+    }
+}
+uint32_t uniffi_test_future_complete(uint64_t future, RustCallStatus *status) {
+    future_completes++;
+    return ffi_demo_rust_future_complete_u32(future, status);
+}
+void uniffi_test_future_free(uint64_t future) {
+    future_frees++;
+    ffi_demo_rust_future_free_u32(future);
+}

@@ -1,5 +1,6 @@
 //! Experimental Blood bindings generator for UniFFI 0.33.
-//! Supports synchronous scalars, owned values, records, enums, errors, containers and concrete objects.
+//! Supports synchronous scalars, owned values, records, enums, errors, containers and concrete objects,
+//! plus a limited set of blocking wrappers for standalone Rust async functions.
 mod bindgen;
 mod codegen;
 mod container_codegen;
@@ -47,6 +48,20 @@ pub fn generate_from_udl(udl: &str, crate_name: &str) -> Result<String> {
     let mut ci = uniffi_bindgen::ComponentInterface::from_webidl(udl, crate_name)?;
     ci.derive_ffi_funcs()?;
     codegen::render(&ci)
+}
+
+/// Generate the C waiter needed by UDL-defined asynchronous functions.
+///
+/// Write the returned source to `uniffi_blood_async.c` and link it with the
+/// generated Blood package. `None` means no asynchronous function was found.
+/// The waiter currently targets Linux and performs blocking calls.
+///
+/// # Errors
+/// Returns an error if the UDL is invalid or contains unsupported constructs.
+pub fn generate_async_wait_shim_from_udl(udl: &str, crate_name: &str) -> Result<Option<String>> {
+    let mut ci = uniffi_bindgen::ComponentInterface::from_webidl(udl, crate_name)?;
+    ci.derive_ffi_funcs()?;
+    codegen::async_shim(&ci)
 }
 
 /// Return the C slice-copy shim needed by generated owned values and declared errors.

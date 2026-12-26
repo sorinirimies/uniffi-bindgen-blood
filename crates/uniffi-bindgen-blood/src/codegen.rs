@@ -182,7 +182,23 @@ fn validate_component(ci: &ComponentInterface, calls: &[Call<'_>]) -> Result<()>
                 .all(|c| c.is_ascii_alphanumeric() || c == '_'),
             "invalid function name"
         );
-        ensure!(!call.callable.is_async(), "function {} is async", call.name);
+        if call.callable.is_async() {
+            ensure!(
+                call.receiver.is_none(),
+                "async object methods are not supported"
+            );
+            ensure!(
+                call.callable
+                    .arguments()
+                    .iter()
+                    .all(|arg| matches!(arg.as_type(), Type::UInt8 | Type::UInt32 | Type::String))
+                    && matches!(
+                        call.callable.return_type(),
+                        None | Some(Type::UInt32 | Type::String)
+                    ),
+                "async signatures currently support only u8, u32 and String inputs and u32, String or void returns"
+            );
+        }
         for arg in call.callable.arguments() {
             ensure!(!arg.is_borrowed(), "borrowed parameters are not supported");
             validate_object(ci, &arg.as_type())?;
@@ -227,6 +243,9 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     out.push_str("\npub extern service UniffiFfi {\n");
     for (index, call) in calls.iter().enumerate() {
         render_ffi_call(&mut out, index, call)?;
+        if call.callable.is_async() {
+            render_async_ffi(&mut out, ci, index, call)?;
+        }
     }
     for object in ci.object_definitions() {
         let name = object.name();
@@ -266,6 +285,20 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
         )?;
     }
     out.push_str("}\n");
+    if calls.iter().any(|call| call.callable.is_async()) {
+        out.push_str("\npub extern service UniffiBloodAsync {\n");
+        for (index, _) in calls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.callable.is_async())
+        {
+            writeln!(
+                out,
+                "    fn wait_{index}(future: u64) -> i8 = \"uniffi_blood_wait_{index}\""
+            )?;
+        }
+        out.push_str("}\n");
+    }
     for object in ci.object_definitions() {
         render_object(&mut out, ci, object)?;
     }
@@ -280,13 +313,20 @@ fn render_ffi_call(out: &mut String, index: usize, call: &Call<'_>) -> Result<()
     let arguments = call.callable.arguments();
     let ffi_arguments = ffi.arguments();
     let receiver_count = usize::from(call.receiver.is_some());
+    let is_async = call.callable.is_async();
     ensure!(
-        ffi.has_rust_call_status_arg() && ffi_arguments.len() == arguments.len() + receiver_count,
+        ffi.has_rust_call_status_arg() != is_async
+            && ffi_arguments.len() == arguments.len() + receiver_count,
         "unsupported FFI signature for {}",
         call.name
     );
+    let ffi_return = if is_async {
+        Some(FfiType::Handle)
+    } else {
+        call.callable.return_type().map(FfiType::from)
+    };
     ensure!(
-        ffi.return_type() == call.callable.return_type().map(FfiType::from).as_ref(),
+        ffi.return_type() == ffi_return.as_ref(),
         "unsupported FFI return for {}",
         call.name
     );
@@ -312,13 +352,18 @@ fn render_ffi_call(out: &mut String, index: usize, call: &Call<'_>) -> Result<()
         let mode = if is_owned(&ty) { "move " } else { "" };
         args.push(format!("{mode}a{i}: {}", ffi_scalar(&ty)?));
     }
-    args.push("mut status: RustCallStatus".to_owned());
-    let ret = call
-        .callable
-        .return_type()
-        .map(ffi_scalar)
-        .transpose()?
-        .map_or_else(String::new, |s| format!(" -> {s}"));
+    if !is_async {
+        args.push("mut status: RustCallStatus".to_owned());
+    }
+    let ret = if is_async {
+        " -> u64".to_owned()
+    } else {
+        call.callable
+            .return_type()
+            .map(ffi_scalar)
+            .transpose()?
+            .map_or_else(String::new, |s| format!(" -> {s}"))
+    };
     writeln!(
         out,
         "    fn call_{index}({}){ret} = \"{}\"",
@@ -327,6 +372,97 @@ fn render_ffi_call(out: &mut String, index: usize, call: &Call<'_>) -> Result<()
     )?;
 
     Ok(())
+}
+
+fn render_async_ffi(
+    out: &mut String,
+    ci: &ComponentInterface,
+    index: usize,
+    call: &Call<'_>,
+) -> Result<()> {
+    let ret = call.callable.return_type().map(FfiType::from);
+    let poll = ci.ffi_rust_future_poll(ret.clone());
+    let complete = ci.ffi_rust_future_complete(ret.clone());
+    let cancel = ci.ffi_rust_future_cancel(ret.clone());
+    let free = ci.ffi_rust_future_free(ret.clone());
+    ensure!(
+        poll.arguments().iter().map(|a| a.type_()).eq([
+            FfiType::Handle,
+            FfiType::Callback("RustFutureContinuationCallback".into()),
+            FfiType::Handle
+        ]) && poll.return_type().is_none()
+            && !poll.has_rust_call_status_arg(),
+        "unsupported future poll ABI"
+    );
+    ensure!(
+        complete
+            .arguments()
+            .iter()
+            .map(|a| a.type_())
+            .eq([FfiType::Handle])
+            && complete.return_type() == ret.as_ref()
+            && complete.has_rust_call_status_arg(),
+        "unsupported future complete ABI"
+    );
+    for ffi in [&cancel, &free] {
+        ensure!(
+            ffi.arguments()
+                .iter()
+                .map(|a| a.type_())
+                .eq([FfiType::Handle])
+                && ffi.return_type().is_none()
+                && !ffi.has_rust_call_status_arg(),
+            "unsupported future cancel/free ABI"
+        );
+    }
+    let result = call
+        .callable
+        .return_type()
+        .map(ffi_scalar)
+        .transpose()?
+        .map_or_else(String::new, |s| format!(" -> {s}"));
+    writeln!(
+        out,
+        "    fn future_complete_{index}(future: u64, mut status: RustCallStatus){result} = \"{}\"",
+        complete.name()
+    )?;
+    writeln!(
+        out,
+        "    fn future_free_{index}(future: u64) = \"{}\"",
+        free.name()
+    )?;
+    Ok(())
+}
+
+pub(crate) fn async_shim(ci: &ComponentInterface) -> Result<Option<String>> {
+    let calls = calls(ci);
+    validate_component(ci, &calls)?;
+    if !calls.iter().any(|call| call.callable.is_async()) {
+        return Ok(None);
+    }
+    let mut out = String::from(include_str!("async_wait.c"));
+    for (index, call) in calls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.callable.is_async())
+    {
+        let poll = ci.ffi_rust_future_poll(call.callable.return_type().map(FfiType::from));
+        let name = poll.name();
+        ensure!(
+            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !name.starts_with(|c: char| c.is_ascii_digit()),
+            "invalid future poll symbol"
+        );
+        writeln!(
+            out,
+            "\nextern void {name}(uint64_t, uniffi_blood_continuation, uint64_t);"
+        )?;
+        writeln!(
+            out,
+            "int8_t uniffi_blood_wait_{index}(uint64_t future) {{ return uniffi_blood_wait(future, {name}); }}"
+        )?;
+    }
+    Ok(Some(out))
 }
 
 fn render_object(out: &mut String, ci: &ComponentInterface, object: &Object) -> Result<()> {
@@ -409,11 +545,13 @@ fn render_wrapper(
     let function_owned = function.arguments().iter().any(|a| is_owned(&a.as_type()))
         || ret_type.is_some_and(is_owned)
         || function.throws_type().is_some();
-    let services = if function_owned {
-        "UniffiFfi, UniffiBloodCopy"
-    } else {
-        "UniffiFfi"
-    };
+    let mut services = String::from("UniffiFfi");
+    if function_owned {
+        services.push_str(", UniffiBloodCopy");
+    }
+    if function.is_async() {
+        services.push_str(", UniffiBloodAsync");
+    }
     let failures = function.throws_type().map_or_else(
         || "UniffiError".to_owned(),
         |ty| format!("UniffiError, Error_{}", ty.name().unwrap_or("invalid")),
@@ -432,14 +570,34 @@ fn render_wrapper(
     )?;
     render_encoded_arguments(out, function)?;
     render_prepared_arguments(out, call)?;
-    out.push_str("    let status = empty_status()\n");
-    names.push("mut status".to_owned());
-    let prefix = if ret.is_some() { "let value = " } else { "" };
-    writeln!(
-        out,
-        "    {prefix}UniffiFfi.call_{index}({})",
-        names.join(", ")
-    )?;
+    if function.is_async() {
+        writeln!(
+            out,
+            "    let future = UniffiFfi.call_{index}({})",
+            names.join(", ")
+        )?;
+        out.push_str("    if future == 0 { fail UniffiError { code: -2 } }\n");
+        writeln!(
+            out,
+            "    if UniffiBloodAsync.wait_{index}(future) != 0 {{ UniffiFfi.future_free_{index}(future); fail UniffiError {{ code: -3 }} }}"
+        )?;
+        out.push_str("    let status = empty_status()\n");
+        let prefix = if ret.is_some() { "let value = " } else { "" };
+        writeln!(
+            out,
+            "    {prefix}UniffiFfi.future_complete_{index}(future, mut status)"
+        )?;
+        writeln!(out, "    UniffiFfi.future_free_{index}(future)")?;
+    } else {
+        out.push_str("    let status = empty_status()\n");
+        names.push("mut status".to_owned());
+        let prefix = if ret.is_some() { "let value = " } else { "" };
+        writeln!(
+            out,
+            "    {prefix}UniffiFfi.call_{index}({})",
+            names.join(", ")
+        )?;
+    }
     if let Some(ty) = function.throws_type() {
         let name = ty
             .name()
@@ -610,6 +768,11 @@ impl BindingGenerator for Generator {
                     crate::owned_copy_shim(),
                 )?;
             }
+            if let Some(component) = components.iter().find(|c| c.ci.namespace() == name)
+                && let Some(shim) = async_shim(&component.ci)?
+            {
+                std::fs::write(settings.out_dir.join("uniffi_blood_async.c"), shim)?;
+            }
         }
         Ok(())
     }
@@ -624,6 +787,32 @@ mod tests {
         let mut ci = ComponentInterface::from_webidl(udl, "demo")?;
         ci.derive_ffi_funcs()?;
         render(&ci)
+    }
+
+    #[test]
+    fn async_calls_use_native_wait_and_release_future() -> anyhow::Result<()> {
+        let udl = "namespace demo { [Async] u32 work(u32 x); };";
+        let out = generate(udl)?;
+        assert!(out.contains("fn call_0(a0: u32) -> u64"));
+        assert!(out.contains("UniffiBloodAsync.wait_0(future)"));
+        assert!(out.contains("UniffiFfi.future_complete_0(future, mut status)"));
+        assert!(out.contains("UniffiFfi.future_free_0(future)"));
+        let shim = crate::generate_async_wait_shim_from_udl(udl, "demo")?
+            .ok_or_else(|| anyhow::anyhow!("missing waiter"))?;
+        assert!(shim.contains("ffi_demo_rust_future_poll_u32"));
+        assert!(shim.contains("result == 1"));
+        assert!(crate::generate_async_wait_shim_from_udl("namespace demo {};", "demo")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn unverified_async_signatures_fail_closed() {
+        assert!(generate("namespace demo { [Async] boolean flag(); };").is_err());
+        assert!(generate("namespace demo { [Async] void send(sequence<u32> value); };").is_err());
+        assert!(
+            generate("namespace demo {}; interface Thing { constructor(); [Async] u32 work(); };")
+                .is_err()
+        );
     }
 
     #[test]
@@ -807,9 +996,13 @@ mod tests {
     #[test]
     fn unsupported_type_fails_closed() {
         assert!(generate("not valid udl").is_err());
-        assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
+        assert!(
+            generate(
+                "namespace demo { [Async] Thing work(); }; interface Thing { constructor(); };"
+            )
+            .is_err()
+        );
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
-        assert!(generate("namespace demo { [Async, Throws=Problem] void work(); }; [Error] enum Problem { \"bad\" };").is_err());
     }
 
     #[test]

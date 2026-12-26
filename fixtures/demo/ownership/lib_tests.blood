@@ -1,4 +1,11 @@
 priv extern service Probe {
+    fn future_reset(mode: u64) = "uniffi_test_future_reset"
+    fn future_polls() -> u64 = "uniffi_test_future_polls"
+    fn future_completes() -> u64 = "uniffi_test_future_completes"
+    fn future_frees() -> u64 = "uniffi_test_future_frees"
+    fn worker_callbacks() -> u64 = "uniffi_test_worker_callbacks"
+    fn ready_callbacks() -> u64 = "uniffi_test_ready_callbacks"
+    fn wake_callbacks() -> u64 = "uniffi_test_wake_callbacks"
     fn reset(nth: u64) = "uniffi_test_reset"
     fn allocated() -> u64 = "uniffi_test_allocated"
     fn freed() -> u64 = "uniffi_test_freed"
@@ -186,5 +193,39 @@ test "regression later object clone failure frees earlier clone and input" {
             assert(f_object_drop_count()? == before)
         }
         assert(f_object_drop_count()? == before + 1)
+    }
+}
+
+
+test "future wake ready and free are distinct" {
+    provide { UniffiFfi, UniffiBloodAsync, Probe } {
+        Probe.future_reset(0)
+        assert(f_async_immediate(5u32)? == 6u32)
+        assert(Probe.future_polls() == 1u64)
+        assert(Probe.future_completes() == 1u64)
+        assert(Probe.future_frees() == 1u64)
+        assert(Probe.ready_callbacks() == 1u64)
+        for _ in 0..50u64 {
+            Probe.future_reset(2)
+            assert(f_async_gated_worker()? == 42u32)
+            assert(Probe.future_polls() == 2u64)
+            assert(Probe.future_completes() == 1u64)
+            assert(Probe.future_frees() == 1u64)
+            assert(Probe.worker_callbacks() == 1u64)
+            assert(Probe.wake_callbacks() == 1u64)
+            assert(Probe.ready_callbacks() == 1u64)
+        }
+    }
+}
+
+test "invalid continuation frees future without completing" {
+    provide { UniffiFfi, UniffiBloodAsync, Probe } {
+        Probe.future_reset(1)
+        let result = try f_async_immediate(5u32)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == -3)
+        assert(Probe.future_polls() == 1u64)
+        assert(Probe.future_completes() == 0u64)
+        assert(Probe.future_frees() == 1u64)
     }
 }
