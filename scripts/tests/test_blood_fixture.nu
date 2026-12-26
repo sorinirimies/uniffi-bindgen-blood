@@ -1,0 +1,46 @@
+#!/usr/bin/env nu
+use std/assert
+use runner.nu *
+use ../ci/blood_fixture.nu [validate_environment loader_path with_temporary_workspace]
+
+def "test fixture accepts the verified environment" [] {
+    validate_environment linux x86_64 "blood 0.0.23 (#304e45c1, store vintage #ce5d0f30)"
+}
+
+def "test fixture rejects a different compiler version" [] {
+    assert error { validate_environment linux x86_64 "blood 0.0.24 (future)" }
+    assert error { validate_environment linux x86_64 "blood 0.0.230 (future)" }
+}
+
+def "test fixture rejects unverified operating systems and architectures" [] {
+    assert error { validate_environment macos x86_64 "blood 0.0.23 (test)" }
+    assert error { validate_environment linux aarch64 "blood 0.0.23 (test)" }
+}
+
+def "test fixture loader path has no implicit current directory" [] {
+    assert equal (loader_path /tmp/vendor "") /tmp/vendor
+    assert equal (loader_path /tmp/vendor /usr/lib) "/tmp/vendor:/usr/lib"
+}
+
+def "test fixture removes temporary workspace after success" [] {
+    let marker = (mktemp | str trim)
+    with_temporary_workspace { |workspace| $workspace | save -f $marker }
+    let workspace = (open --raw $marker | str trim)
+    assert (not ($workspace | path exists))
+    rm $marker
+}
+
+def "test fixture removes temporary workspace after error" [] {
+    let marker = (mktemp | str trim)
+    assert error {
+        with_temporary_workspace { |workspace|
+            $workspace | save -f $marker
+            error make {msg: "fixture failure"}
+        }
+    }
+    let workspace = (open --raw $marker | str trim)
+    assert (not ($workspace | path exists))
+    rm $marker
+}
+
+def main [] { run-tests }

@@ -38,25 +38,19 @@ symbols under `ffi.symbols` and configure the native library in `Ffi.linux`,
 
 ## Verification
 
-`just check-all` runs the Rust and Nushell gate. The fixture in `fixtures/demo`
-contains a real Rust UniFFI cdylib and Blood tests. On Linux x86-64, with Blood
-0.0.23 on PATH and Clang 16+, from the repository root:
+`just check-all` runs the Rust and Nushell gate. For the real Rust UniFFI
+cdylib and Blood fixture, run `just test-blood` on Linux x86-64 with Blood
+0.0.23 on PATH and Clang 16+. It checks the compiler version, builds the
+fixture, generates bindings into a temporary package, and runs `blood test`,
+`blood check` and `blood lint` with an isolated store. The temporary package
+is removed even on failure; Cargo's fixture build cache remains under
+`target/blood-fixture`. This separate command is not yet run by CI.
 
-```text
-cargo build --manifest-path fixtures/demo/Cargo.toml --locked
-cargo run -- fixtures/demo/target/debug/libdemo.so --out-dir fixtures/demo/blood
-cp fixtures/demo/target/debug/libdemo.so fixtures/demo/blood/vendor/
-cd fixtures/demo/blood
-LD_LIBRARY_PATH="$PWD/vendor" blood test
-blood check
-blood lint
-```
-
-The fixture's vendor directory must exist. The four tests exercise addition,
-wide integers and floats, both boolean values and Rust panic translation. They
-do not establish ABI correctness on other targets or cover all possible scalar
-signatures. The Rust tests cover code generation, boolean ABI conversion,
-unsupported definitions and an empty namespace. `cargo deny check` currently
+The five linked tests exercise addition, integer boundaries, floating-point
+arguments and returns, void returns, both boolean values and Rust panic
+translation. They do not establish ABI correctness on other targets or cover
+all possible scalar signatures. The Rust tests cover code generation, boolean
+ABI conversion, unsupported definitions and an empty namespace. `cargo deny check` currently
 fails for `RUSTSEC-2026-0374`: `basic-toml` is unmaintained and is a required
 transitive dependency of UniFFI's Askama backend; no suppression is included.
 
@@ -73,4 +67,6 @@ pushing. Individual remotes can be inspected with `git remote -v`.
 - Add strings, buffers, errors, records, objects, callbacks, async and multiple
   components with real linked tests and precise ownership semantics.
 - Resolve the upstream `basic-toml` advisory before publishing.
-- Run an upstream UniFFI fixture suite and add repeatable Blood fixture checks to CI.
+- Run an upstream UniFFI fixture suite and add `just test-blood` to CI with a
+  pinned, verified Blood toolchain. The command is currently verified locally
+  on Linux x86-64 only.

@@ -10,6 +10,14 @@ test "wide numbers and floats" {
         assert(f_floats(1.5, 2.25)? == 3.75)
     }
 }
+test "small numeric boundaries and float32 return" {
+    provide { UniffiFfi } {
+        assert(f_small_numbers(255, -128, 65535, -32768)?)
+        assert(!(f_small_numbers(0, 0, 0, 0)?))
+        assert(f_float32(1.25)? == 1.25)
+        f_no_result()?
+    }
+}
 test "boolean arguments and results" {
     provide { UniffiFfi } {
         assert(f_flip(false)?)

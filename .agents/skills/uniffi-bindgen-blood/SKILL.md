@@ -10,11 +10,13 @@ never add FFI types without reached compiler and linked ABI tests. Blood 0.0.23
 requires a flat `u64` pointer slot for the nested status buffer; this has only
 been tested on Linux x86-64. Do not copy that assumption to 32-bit targets.
 
-Run `just check-all`, `cargo deny check`, and the linked fixture documented in
-the README. As of the initial prototype, the linked add and panic tests pass on
-Linux x86-64, as do boolean and wide numeric round trips; `cargo deny check`
-fails on upstream RUSTSEC-2026-0374. Other
-platforms and the full UniFFI fixture suite have not been verified. Blood test
-stores bind to a checkout root: use a fresh `--db` per fixture checkout.
+Run `just check-all`, `cargo deny check`, and `just test-blood` with Blood
+0.0.23 on PATH. The fixture checks linked scalar boundary and return types,
+booleans and Rust panic handling on Linux x86-64 only; the full UniFFI fixture
+suite and other platforms remain unverified. `just test-blood` creates an
+isolated temporary package and fresh `--db` (Blood stores bind to a checkout
+root), removes it on success and failure, and caches the Rust fixture under
+`target/blood-fixture`. It is not yet a CI gate. `cargo deny check` has failed
+on upstream RUSTSEC-2026-0374.
 `just push-all` uses `scripts/remotes.nu` for GitHub, both Gitea servers and
 Codeberg; inspect each remote's history and never force-push over work.

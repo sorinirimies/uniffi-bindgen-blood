@@ -53,6 +53,10 @@ test:
 test-nu:
     nu scripts/tests/run_all.nu
 
+# Linked Blood 0.0.23 fixture (Linux x86-64, requires blood on PATH)
+test-blood:
+    nu scripts/ci/blood_fixture.nu
+
 fmt:
     cargo fmt --all
 
