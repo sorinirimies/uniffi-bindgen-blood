@@ -227,3 +227,36 @@ fn rich_failure(which: u8) -> Result<String, RichProblem> {
         _ => panic!("rich panic"),
     }
 }
+
+static OBJECT_DROPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[derive(uniffi::Object)]
+struct Counter { value: u32 }
+impl Drop for Counter {
+    fn drop(&mut self) { OBJECT_DROPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+}
+#[uniffi::export]
+impl Counter {
+    #[uniffi::constructor]
+    fn new(value: u32) -> Self { Self { value } }
+    #[uniffi::constructor]
+    fn checked_new(value: u32) -> Result<Self, FlatProblem> {
+        if value == 0 { Err(FlatProblem::Missing) } else { Ok(Self { value }) }
+    }
+    fn duplicate(self: std::sync::Arc<Self>) -> std::sync::Arc<Self> { self }
+    fn value(&self) -> u32 { self.value }
+    fn with_prefix(&self, prefix: String) -> String { format!("{prefix}{}", self.value) }
+    fn checked(&self, fail: bool) -> Result<u32, FlatProblem> {
+        if fail { Err(FlatProblem::Missing) } else { Ok(self.value) }
+    }
+    fn explode(&self) { panic!("object panic") }
+}
+#[uniffi::export]
+fn object_value(value: std::sync::Arc<Counter>) -> u32 { value.value }
+#[uniffi::export]
+fn return_object(value: std::sync::Arc<Counter>) -> std::sync::Arc<Counter> { value }
+#[uniffi::export]
+fn object_drop_count() -> u32 { OBJECT_DROPS.load(std::sync::atomic::Ordering::SeqCst) }
+#[uniffi::export]
+fn two_counter_values(a: std::sync::Arc<Counter>, b: std::sync::Arc<Counter>, label: String) -> u32 {
+    a.value + b.value + label.len() as u32
+}

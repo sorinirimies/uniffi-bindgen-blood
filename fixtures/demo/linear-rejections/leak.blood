@@ -1,0 +1,3 @@
+fn leak() needs { UniffiFfi } fails { UniffiError } {
+    let value = f_Counter_new(1)?
+}

@@ -1,9 +1,9 @@
-//! Narrow Blood backend for scalars, owned values, and supported containers.
+//! Narrow Blood backend for scalars, owned values, containers and concrete objects.
 use crate::bindgen::{BindingGenerator, GenerationSettings};
 use crate::container_codegen as containers;
 use anyhow::{Result, bail, ensure};
 use std::fmt::Write as _;
-use uniffi_bindgen::interface::{AsType, FfiType, Function, Type};
+use uniffi_bindgen::interface::{AsType, Callable, FfiType, Object, Type};
 use uniffi_bindgen::{Component, ComponentInterface};
 
 #[derive(Debug)]
@@ -26,7 +26,9 @@ fn scalar(ty: &Type) -> Result<&'static str> {
 }
 
 fn ffi_scalar(ty: &Type) -> Result<&'static str> {
-    if is_owned(ty) {
+    if matches!(ty, Type::Object { .. }) {
+        Ok("u64")
+    } else if is_owned(ty) {
         Ok("RustBuffer")
     } else if matches!(ty, Type::Boolean) {
         Ok("i8")
@@ -36,7 +38,9 @@ fn ffi_scalar(ty: &Type) -> Result<&'static str> {
 }
 
 fn wrapper_scalar(ty: &Type) -> Result<String> {
-    if matches!(ty, Type::String) {
+    if let Type::Object { name, .. } = ty {
+        Ok(format!("Object_{name}"))
+    } else if matches!(ty, Type::String) {
         Ok("str".into())
     } else if matches!(ty, Type::Bytes) {
         Ok("Vec<u8>".into())
@@ -53,11 +57,108 @@ fn is_owned(ty: &Type) -> bool {
     matches!(ty, Type::String | Type::Bytes) || containers::is_container(ty)
 }
 
-pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
+struct Call<'a> {
+    name: String,
+    callable: &'a dyn Callable,
+    receiver: Option<&'a Object>,
+    checksum_name: &'a str,
+    checksum: u16,
+}
+
+fn calls(ci: &ComponentInterface) -> Vec<Call<'_>> {
+    let mut calls = Vec::new();
+    for f in ci.function_definitions() {
+        calls.push(Call {
+            name: f.name().into(),
+            callable: f,
+            receiver: None,
+            checksum_name: f.checksum_fn_name(),
+            checksum: f.checksum(),
+        });
+    }
+    for object in ci.object_definitions() {
+        for f in object.constructors() {
+            calls.push(Call {
+                name: format!("{}_{}", object.name(), f.name()),
+                callable: f,
+                receiver: None,
+                checksum_name: f.checksum_fn_name(),
+                checksum: f.checksum(),
+            });
+        }
+        for f in object.methods() {
+            calls.push(Call {
+                name: format!("{}_{}", object.name(), f.name()),
+                callable: f,
+                receiver: Some(object),
+                checksum_name: f.checksum_fn_name(),
+                checksum: f.checksum(),
+            });
+        }
+    }
+    calls
+}
+
+fn validate_object(ci: &ComponentInterface, ty: &Type) -> Result<()> {
+    if let Type::Object { name, .. } = ty {
+        let object = ci
+            .get_object_definition(name)
+            .ok_or_else(|| anyhow::anyhow!("unknown object: {name}"))?;
+        ensure!(
+            object.as_type() == *ty && !object.remote(),
+            "external objects are not supported: {name}"
+        );
+    } else if containers::is_container(ty) {
+        containers::validate(ci, ty, &mut Vec::new())?;
+    } else {
+        wrapper_scalar(ty)?;
+    }
+    Ok(())
+}
+
+fn validate_component(ci: &ComponentInterface, calls: &[Call<'_>]) -> Result<()> {
     ensure!(
-        ci.object_definitions().is_empty() && ci.callback_interface_definitions().is_empty(),
-        "objects and callbacks are not supported"
+        ci.callback_interface_definitions().is_empty(),
+        "callbacks are not supported"
     );
+    for object in ci.object_definitions() {
+        ensure!(
+            object
+                .name()
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "invalid object name"
+        );
+        ensure!(
+            !object.remote()
+                && !object.is_trait_interface()
+                && !object.has_callback_interface()
+                && object.uniffi_traits().is_empty()
+                && object.trait_impls().is_empty(),
+            "remote, trait and callback objects are not supported: {}",
+            object.name()
+        );
+        let clone = object.ffi_object_clone();
+        let free = object.ffi_object_free();
+        ensure!(
+            clone.has_rust_call_status_arg()
+                && clone
+                    .arguments()
+                    .iter()
+                    .map(|arg| arg.type_())
+                    .eq([FfiType::Handle])
+                && clone.return_type() == Some(&FfiType::Handle)
+                && free.has_rust_call_status_arg()
+                && free
+                    .arguments()
+                    .iter()
+                    .map(|arg| arg.type_())
+                    .eq([FfiType::Handle])
+                && free.return_type().is_none(),
+            "unsupported object ownership ABI: {}",
+            object.name()
+        );
+    }
     for record in ci.record_definitions() {
         containers::validate(ci, &record.as_type(), &mut Vec::new())?;
     }
@@ -68,18 +169,37 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
             containers::validate(ci, &definition.as_type(), &mut Vec::new())?;
         }
     }
-    for function in ci.function_definitions() {
-        for ty in function
-            .arguments()
-            .iter()
-            .map(AsType::as_type)
-            .chain(function.return_type().cloned())
-        {
-            if containers::is_container(&ty) {
-                containers::validate(ci, &ty, &mut Vec::new())?;
-            }
+    let mut unique = std::collections::BTreeSet::new();
+    for call in calls {
+        ensure!(
+            unique.insert(&call.name),
+            "conflicting generated callable: {}",
+            call.name
+        );
+        ensure!(
+            call.name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "invalid function name"
+        );
+        ensure!(!call.callable.is_async(), "function {} is async", call.name);
+        for arg in call.callable.arguments() {
+            ensure!(!arg.is_borrowed(), "borrowed parameters are not supported");
+            validate_object(ci, &arg.as_type())?;
+        }
+        if let Some(ty) = call.callable.return_type() {
+            validate_object(ci, ty)?;
+        }
+        if let Some(ty) = call.callable.throws_type() {
+            containers::validate_error(ci, ty)?;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
+    let calls = calls(ci);
+    validate_component(ci, &calls)?;
     let has_owned = component_has_owned(ci);
     let mut out = String::from(include_str!("runtime.blood"));
     if has_owned {
@@ -87,58 +207,38 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
     }
     if component_has_containers(ci) {
         out.push_str(include_str!("containers.blood"));
-        let types = ci.function_definitions().iter().flat_map(|f| {
-            f.arguments()
+        let types = calls.iter().flat_map(|call| {
+            call.callable
+                .arguments()
                 .into_iter()
                 .map(|arg| arg.as_type())
-                .chain(f.return_type().cloned())
-                .chain(f.throws_type().cloned())
+                .chain(call.callable.return_type().cloned())
+                .chain(call.callable.throws_type().cloned())
         });
         out.push_str(&containers::render(ci, types)?);
     }
-    out.push_str("\npub extern service UniffiFfi {\n");
-    for (index, function) in ci.function_definitions().iter().enumerate() {
-        ensure!(
-            !function.is_async(),
-            "function {} is async",
-            function.name()
-        );
-        let ffi = function.ffi_func();
-        let arguments = function.arguments();
-        let ffi_arguments = ffi.arguments();
-        ensure!(
-            ffi.has_rust_call_status_arg() && ffi_arguments.len() == arguments.len(),
-            "unsupported FFI signature for {}",
-            function.name()
-        );
-        ensure!(
-            ffi.return_type() == function.return_type().map(FfiType::from).as_ref(),
-            "unsupported FFI return for {}",
-            function.name()
-        );
-        let mut args = Vec::new();
-        for (i, (arg, ffi_arg)) in arguments.iter().zip(&ffi_arguments).enumerate() {
-            ensure!(!arg.is_borrowed(), "borrowed parameters are not supported");
-            ensure!(
-                ffi_arg.type_() == FfiType::from(&arg.as_type()),
-                "unsupported FFI parameter for {}",
-                function.name()
-            );
-            let ty = arg.as_type();
-            let mode = if is_owned(&ty) { "move " } else { "" };
-            args.push(format!("{mode}a{i}: {}", ffi_scalar(&ty)?));
-        }
-        args.push("mut status: RustCallStatus".to_owned());
-        let ret = function
-            .return_type()
-            .map(ffi_scalar)
-            .transpose()?
-            .map_or_else(String::new, |s| format!(" -> {s}"));
+    for object in ci.object_definitions() {
         writeln!(
             out,
-            "    fn call_{index}({}){ret} = \"{}\"",
-            args.join(", "),
-            function.ffi_func().name()
+            "\npub linear struct Object_{} {{ priv handle: u64 }}",
+            object.name()
+        )?;
+    }
+    out.push_str("\npub extern service UniffiFfi {\n");
+    for (index, call) in calls.iter().enumerate() {
+        render_ffi_call(&mut out, index, call)?;
+    }
+    for object in ci.object_definitions() {
+        let name = object.name();
+        writeln!(
+            out,
+            "    fn object_clone_{name}(handle: u64, mut status: RustCallStatus) -> u64 = \"{}\"",
+            object.ffi_object_clone().name()
+        )?;
+        writeln!(
+            out,
+            "    fn object_free_{name}(handle: u64, mut status: RustCallStatus) = \"{}\"",
+            object.ffi_object_free().name()
         )?;
     }
     if has_owned {
@@ -158,40 +258,143 @@ pub(crate) fn render(ci: &ComponentInterface) -> Result<String> {
         "    fn contract() -> u32 = \"{}\"",
         ci.ffi_uniffi_contract_version().name()
     )?;
-    for (index, function) in ci.function_definitions().iter().enumerate() {
+    for (index, call) in calls.iter().enumerate() {
         writeln!(
             out,
             "    fn checksum_{index}() -> u16 = \"{}\"",
-            function.checksum_fn_name()
+            call.checksum_name
         )?;
     }
     out.push_str("}\n");
-    for (index, function) in ci.function_definitions().iter().enumerate() {
-        render_wrapper(&mut out, ci, index, function)?;
+    for object in ci.object_definitions() {
+        render_object(&mut out, ci, object)?;
+    }
+    for (index, call) in calls.iter().enumerate() {
+        render_wrapper(&mut out, ci, index, call)?;
     }
     Ok(out)
+}
+
+fn render_ffi_call(out: &mut String, index: usize, call: &Call<'_>) -> Result<()> {
+    let ffi = call.callable.ffi_func();
+    let arguments = call.callable.arguments();
+    let ffi_arguments = ffi.arguments();
+    let receiver_count = usize::from(call.receiver.is_some());
+    ensure!(
+        ffi.has_rust_call_status_arg() && ffi_arguments.len() == arguments.len() + receiver_count,
+        "unsupported FFI signature for {}",
+        call.name
+    );
+    ensure!(
+        ffi.return_type() == call.callable.return_type().map(FfiType::from).as_ref(),
+        "unsupported FFI return for {}",
+        call.name
+    );
+    let mut args = Vec::new();
+    if call.receiver.is_some() {
+        ensure!(
+            ffi_arguments[0].type_() == FfiType::Handle,
+            "unsupported receiver FFI"
+        );
+        args.push("receiver: u64".to_owned());
+    }
+    for (i, (arg, ffi_arg)) in arguments
+        .iter()
+        .zip(ffi_arguments.iter().skip(receiver_count))
+        .enumerate()
+    {
+        ensure!(
+            ffi_arg.type_() == FfiType::from(&arg.as_type()),
+            "unsupported FFI parameter for {}",
+            call.name
+        );
+        let ty = arg.as_type();
+        let mode = if is_owned(&ty) { "move " } else { "" };
+        args.push(format!("{mode}a{i}: {}", ffi_scalar(&ty)?));
+    }
+    args.push("mut status: RustCallStatus".to_owned());
+    let ret = call
+        .callable
+        .return_type()
+        .map(ffi_scalar)
+        .transpose()?
+        .map_or_else(String::new, |s| format!(" -> {s}"));
+    writeln!(
+        out,
+        "    fn call_{index}({}){ret} = \"{}\"",
+        args.join(", "),
+        ffi.name()
+    )?;
+
+    Ok(())
+}
+
+fn render_object(out: &mut String, ci: &ComponentInterface, object: &Object) -> Result<()> {
+    let name = object.name();
+    writeln!(
+        out,
+        r#"
+priv fn discard_object_{name}(handle: u64) needs {{ UniffiFfi }} {{
+    let status = empty_status()
+    UniffiFfi.object_free_{name}(handle, mut status)
+    if status.code != 0 {{
+        let ignored = empty_status()
+        UniffiFfi.free(move status.error_buf, mut ignored)
+    }}
+}}
+priv fn clone_handle_{name}(handle: u64) -> u64 needs {{ UniffiFfi }} fails {{ UniffiError }} {{
+    let status = empty_status()
+    let cloned = UniffiFfi.object_clone_{name}(handle, mut status)
+    if status.code != 0 {{
+        let code = status.code
+        let ignored = empty_status()
+        UniffiFfi.free(move status.error_buf, mut ignored)
+        fail UniffiError {{ code }}
+    }}
+    if cloned == 0 {{ fail UniffiError {{ code: -2 }} }}
+    cloned
+}}
+pub fn clone_{name}(value: Object_{name}) -> Object_{name} needs {{ UniffiFfi }} fails {{ UniffiError }} {{
+    if std.mem.size_of<std.ffi.Ptr<u8>>() != 8 || UniffiFfi.contract() != {} {{ fail UniffiError {{ code: -1 }} }}
+    Object_{name} {{ handle: clone_handle_{name}(value.handle)? }}
+}}
+pub fn close_{name}(move value: Object_{name}) needs {{ UniffiFfi }} fails {{ UniffiError }} {{
+    let Object_{name} {{ handle }} = move value
+    let status = empty_status()
+    UniffiFfi.object_free_{name}(handle, mut status)
+    if status.code != 0 {{
+        let code = status.code
+        let ignored = empty_status()
+        UniffiFfi.free(move status.error_buf, mut ignored)
+        fail UniffiError {{ code }}
+    }}
+}}
+"#,
+        ci.uniffi_contract_version()
+    )?;
+    Ok(())
 }
 
 fn render_wrapper(
     out: &mut String,
     ci: &ComponentInterface,
     index: usize,
-    function: &Function,
+    call: &Call<'_>,
 ) -> Result<()> {
-    ensure!(
-        function
-            .name()
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_'),
-        "invalid function name"
-    );
+    let function = call.callable;
     let mut args = Vec::new();
     let mut names = Vec::new();
+    if let Some(object) = call.receiver {
+        args.push(format!("receiver: Object_{}", object.name()));
+        names.push("handle_receiver".to_owned());
+    }
     for (i, arg) in function.arguments().iter().enumerate() {
         let ty = arg.as_type();
         args.push(format!("a{i}: {}", wrapper_scalar(&ty)?));
         names.push(if is_owned(&ty) {
             format!("move buf_{i}")
+        } else if matches!(ty, Type::Object { .. }) {
+            format!("handle_{i}")
         } else if matches!(ty, Type::Boolean) {
             format!("if a{i} {{ 1 }} else {{ 0 }}")
         } else {
@@ -205,43 +408,30 @@ fn render_wrapper(
         .map_or_else(String::new, |s| format!(" -> {s}"));
     let function_owned = function.arguments().iter().any(|a| is_owned(&a.as_type()))
         || ret_type.is_some_and(is_owned)
-        || function.throws();
+        || function.throws_type().is_some();
     let services = if function_owned {
         "UniffiFfi, UniffiBloodCopy"
     } else {
         "UniffiFfi"
     };
-    let failures = function.throws_name().map_or_else(
+    let failures = function.throws_type().map_or_else(
         || "UniffiError".to_owned(),
-        |name| format!("UniffiError, Error_{name}"),
+        |ty| format!("UniffiError, Error_{}", ty.name().unwrap_or("invalid")),
     );
     writeln!(
         out,
         "\npub fn f_{}({}){result} needs {{ {services} }} fails {{ {failures} }} {{",
-        function.name(),
+        call.name,
         args.join(", ")
     )?;
     writeln!(
         out,
         "    if std.mem.size_of<std.ffi.Ptr<u8>>() != 8 || UniffiFfi.contract() != {} || UniffiFfi.checksum_{index}() != {} {{ fail UniffiError {{ code: -1 }} }}",
         ci.uniffi_contract_version(),
-        function.checksum()
+        call.checksum
     )?;
     render_encoded_arguments(out, function)?;
-    let mut allocated = Vec::new();
-    for (i, arg) in function.arguments().iter().enumerate() {
-        if is_owned(&arg.as_type()) {
-            writeln!(
-                out,
-                "    let buf_{i} = try {{ lower_owned(encoded_{i}.view_of())? }} catch {{ error => {{"
-            )?;
-            for previous in &allocated {
-                writeln!(out, "        discard_buffer(move buf_{previous})")?;
-            }
-            out.push_str("        fail error\n    } }\n");
-            allocated.push(i);
-        }
-    }
+    render_prepared_arguments(out, call)?;
     out.push_str("    let status = empty_status()\n");
     names.push("mut status".to_owned());
     let prefix = if ret.is_some() { "let value = " } else { "" };
@@ -251,9 +441,8 @@ fn render_wrapper(
         names.join(", ")
     )?;
     if let Some(ty) = function.throws_type() {
-        containers::validate_error(ci, ty)?;
-        let name = function
-            .throws_name()
+        let name = ty
+            .name()
             .ok_or_else(|| anyhow::anyhow!("unsupported declared error"))?;
         writeln!(
             out,
@@ -262,8 +451,19 @@ fn render_wrapper(
         )?;
     }
     out.push_str("    if status.code != 0 {\n        let code = status.code\n        let free_status = empty_status()\n        UniffiFfi.free(move status.error_buf, mut free_status)\n        fail UniffiError { code }\n    }\n");
+    render_result(out, ret_type)?;
+    out.push_str("}\n");
+    Ok(())
+}
+
+fn render_result(out: &mut String, ret_type: Option<&Type>) -> Result<()> {
     if let Some(ty) = ret_type {
-        if matches!(ty, Type::String) {
+        if let Type::Object { name, .. } = ty {
+            writeln!(
+                out,
+                "    if value == 0 {{ fail UniffiError {{ code: -2 }} }}\n    Object_{name} {{ handle: value }}"
+            )?;
+        } else if matches!(ty, Type::String) {
             out.push_str("    decode_string(copy_owned(move value)?)?\n");
         } else if matches!(ty, Type::Bytes) {
             out.push_str("    decode_bytes(copy_owned(move value)?)?\n");
@@ -279,11 +479,54 @@ fn render_wrapper(
             out.push_str("    value\n");
         }
     }
-    out.push_str("}\n");
     Ok(())
 }
 
-fn render_encoded_arguments(out: &mut String, function: &Function) -> Result<()> {
+fn render_prepared_arguments(out: &mut String, call: &Call<'_>) -> Result<()> {
+    let function = call.callable;
+    let mut allocated = Vec::new();
+    for (i, arg) in function.arguments().iter().enumerate() {
+        if is_owned(&arg.as_type()) {
+            writeln!(
+                out,
+                "    let buf_{i} = try {{ lower_owned(encoded_{i}.view_of())? }} catch {{ error => {{"
+            )?;
+            for previous in &allocated {
+                writeln!(out, "        discard_buffer(move buf_{previous})")?;
+            }
+            out.push_str("        fail error\n    } }\n");
+            allocated.push(i);
+        }
+    }
+    let mut handles: Vec<(String, String, String)> = Vec::new();
+    if let Some(object) = call.receiver {
+        handles.push(("receiver".into(), object.name().into(), "receiver".into()));
+    }
+    for (i, arg) in function.arguments().iter().enumerate() {
+        if let Type::Object { name, .. } = arg.as_type() {
+            handles.push((i.to_string(), name, format!("a{i}")));
+        }
+    }
+    for (i, (suffix, name, input)) in handles.iter().enumerate() {
+        writeln!(
+            out,
+            "    let handle_{suffix} = try {{ clone_handle_{name}({input}.handle)? }} catch {{ error => {{"
+        )?;
+        for previous in &allocated {
+            writeln!(out, "        discard_buffer(move buf_{previous})")?;
+        }
+        for (prior, previous_name, _) in handles.iter().take(i) {
+            writeln!(
+                out,
+                "        discard_object_{previous_name}(handle_{prior})"
+            )?;
+        }
+        out.push_str("        fail error\n    } }\n");
+    }
+    Ok(())
+}
+
+fn render_encoded_arguments(out: &mut String, function: &dyn Callable) -> Result<()> {
     for (i, arg) in function.arguments().iter().enumerate() {
         match arg.as_type() {
             Type::String => writeln!(out, "    let encoded_{i} = std.bytes.of_str(a{i})")?,
@@ -303,20 +546,27 @@ fn render_encoded_arguments(out: &mut String, function: &Function) -> Result<()>
 }
 
 fn component_has_owned(ci: &ComponentInterface) -> bool {
-    ci.function_definitions().iter().any(|f| {
-        f.arguments().iter().any(|a| is_owned(&a.as_type()))
-            || f.return_type().is_some_and(is_owned)
-            || f.throws()
+    calls(ci).iter().any(|call| {
+        call.callable
+            .arguments()
+            .iter()
+            .any(|a| is_owned(&a.as_type()))
+            || call.callable.return_type().is_some_and(is_owned)
+            || call.callable.throws_type().is_some()
     })
 }
 
 fn component_has_containers(ci: &ComponentInterface) -> bool {
-    ci.function_definitions().iter().any(|f| {
-        f.arguments()
+    calls(ci).iter().any(|call| {
+        call.callable
+            .arguments()
             .iter()
             .any(|a| containers::is_container(&a.as_type()))
-            || f.return_type().is_some_and(containers::is_container)
-            || f.throws()
+            || call
+                .callable
+                .return_type()
+                .is_some_and(containers::is_container)
+            || call.callable.throws_type().is_some()
     })
 }
 
@@ -560,6 +810,61 @@ mod tests {
         assert!(generate("namespace demo { [Async] u32 work(); };").is_err());
         assert!(generate("namespace demo { void take([ByRef] bytes value); };").is_err());
         assert!(generate("namespace demo { [Async, Throws=Problem] void work(); }; [Error] enum Problem { \"bad\" };").is_err());
+    }
+
+    #[test]
+    fn concrete_object_codegen_clones_inputs_and_consumes_close() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { Foo pass(Foo value); }; interface Foo { constructor(u32 n); u32 value(); };",
+        )?;
+        assert!(out.contains("pub linear struct Object_Foo { priv handle: u64 }"));
+        assert!(out.contains("pub fn f_pass(a0: Object_Foo) -> Object_Foo"));
+        assert!(out.contains("pub fn f_Foo_new(a0: u32) -> Object_Foo"));
+        assert!(out.contains("pub fn f_Foo_value(receiver: Object_Foo) -> u32"));
+        assert!(out.contains("clone_handle_Foo(receiver.handle)?"));
+        assert!(out.contains("pub fn close_Foo(move value: Object_Foo)"));
+        assert!(out.contains("let Object_Foo { handle } = move value"));
+        assert!(out.contains("Object_Foo { handle: value }"));
+        Ok(())
+    }
+
+    #[test]
+    fn regression_object_clones_are_cleaned_when_later_clone_fails() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo { void combine(Foo first, Foo second, string label); }; interface Foo { constructor(); };",
+        )?;
+        let (_, second) = out.split_once("let handle_1 = try").expect("second clone");
+        assert!(second.contains("discard_buffer(move buf_2)"));
+        assert!(second.contains("discard_object_Foo(handle_0)"));
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_object_shapes_and_callable_name_collisions_fail_closed() {
+        assert!(generate("namespace demo { sequence<Foo> nested(); }; interface Foo {};").is_err());
+        assert!(
+            generate("namespace demo {}; dictionary Holder { Foo item; }; interface Foo {};")
+                .is_err()
+        );
+        assert!(generate("namespace demo {}; [Trait] interface Foo {};").is_err());
+        assert!(generate("namespace demo {}; interface Foo { [Async] u32 work(); };").is_err());
+        assert!(
+            generate("namespace demo { u32 Foo_value(); }; interface Foo { u32 value(); };")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn object_method_declared_errors_generate_error_codec() -> anyhow::Result<()> {
+        let out = generate(
+            "namespace demo {}; interface Foo { constructor(); [Throws=Problem] u32 work(); }; [Error] enum Problem { \"bad\" };",
+        )?;
+        assert!(out.contains("pub fn f_Foo_work(receiver: Object_Foo)"));
+        assert!(out.contains("Error_Problem"));
+        assert!(
+            out.contains("let error = decode_enum_Problem(copy_owned(move status.error_buf)?)?")
+        );
+        Ok(())
     }
 
     #[test]

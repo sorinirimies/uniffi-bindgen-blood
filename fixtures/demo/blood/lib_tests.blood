@@ -530,3 +530,52 @@ test "declared payload errors preserve data" {
         assert(panic)
     }
 }
+
+priv fn close_counter_quiet(move value: Object_Counter) needs { UniffiFfi } {
+    let _ignored = try close_Counter(move value)
+}
+
+test "object clone method inputs results failures and drop lifecycle" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = f_object_drop_count()?
+        let constructor_failed = try {
+            let impossible = f_Counter_checked_new(0)?
+            close_counter_quiet(move impossible)
+            false
+        } catch {
+            Error_FlatProblem { .. } => true
+            UniffiError { .. } => false
+        }
+        assert(constructor_failed)
+        if true {
+            let obj = f_Counter_checked_new(42)?
+            defer close_counter_quiet(move obj)
+            if true {
+                let other = clone_Counter(obj)?
+                defer close_counter_quiet(move other)
+                let returned = f_return_object(obj)?
+                defer close_counter_quiet(move returned)
+                let arc = f_Counter_duplicate(obj)?
+                defer close_counter_quiet(move arc)
+                assert(f_Counter_value(arc)? == 42)
+                assert(f_Counter_value(obj)? == 42)
+                assert(f_object_value(other)? == 42)
+                assert(f_Counter_with_prefix(obj, "v=")? == "v=42")
+                assert(f_Counter_checked(obj, false)? == 42)
+                let failed = try {
+                    f_Counter_checked(obj, true)?
+                    false
+                } catch {
+                    Error_FlatProblem { value } => true
+                    UniffiError { .. } => false
+                }
+                assert(failed)
+                let panicked = try f_Counter_explode(obj)
+                assert(panicked.is_err())
+                assert(f_Counter_value(returned)? == 42)
+            }
+            assert(f_object_drop_count()? == before)
+        }
+        assert(f_object_drop_count()? == before + 1)
+    }
+}

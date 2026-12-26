@@ -5,7 +5,13 @@ description: Work on this experimental UniFFI to Blood generator.
 
 Read the workspace README first. One component with synchronous numeric,
 boolean, owned string/byte, nested Option/Vec, supported maps, and non-recursive
-local records and enums with supported fields are supported. Maps use Blood
+local records and enums with supported fields are supported. Concrete local
+objects support synchronous constructors, methods and direct arguments/results.
+Their `Object_<name>` is linear: `clone_<name>` makes a new Rust handle;
+`close_<name>(move value)` consumes one. A fallible scope needs a defer or
+explicit cleanup on every exit. Blood defers skip traps; do not forge handles
+or use raw FFI directly. Objects nested in other types, traits, remote objects
+and borrowed object arguments remain rejected. Maps use Blood
 `Map<K, V>` with string, boolean or integer keys; other key types are rejected.
 Blood's default Map uses an unseeded hash and is not HashDoS-safe for adversarial
 keys. Empty, recursive, remote and method-bearing records, recursive, remote,
@@ -40,14 +46,18 @@ Run `just check-all`, `cargo deny check`, and `just test-blood` with Blood
 0.0.23 on PATH. The fixture checks linked scalar boundary and return types,
 booleans, owned values, nested records, recursive containers, wire errors and Rust panic handling on
 Linux x86-64 only. The separate ownership probe intercepts real allocator/free calls and
-injects failures; the full UniFFI fixture suite and other platforms remain
+injects failures, including a failed second object clone after buffer staging.
+Negative compiler fixtures verify rejection of leaks and double-close; linked
+drop-count tests cover direct inputs/results, methods, declared errors and panic.
+Only local Linux x86-64 object use is verified; fetched packages and cross-thread
+behavior are not. The full UniFFI fixture suite and other platforms remain
 unverified. `just test-blood` creates an
 isolated temporary package and fresh `--db` (Blood stores bind to a checkout
 root), removes it on success and failure, and caches the Rust fixture under
 `target/blood-fixture`. GitHub, Gitea and Forgejo CI are configured to run
 `nu scripts/ci/blood_ci.nu`, which downloads and verifies the pinned official
 archive before executing it. GitHub CI passed for declared-error implementation commit `ad55dd3` (run 51989609427).
-The declared-error increment passed 28 linked and 10 ownership tests locally,
+The object increment passed 29 linked and 11 ownership tests locally,
 also with Blood ASan. Gitea/Forgejo CI execution remains unverified. `cargo deny check` has failed on
 upstream RUSTSEC-2026-0374.
 `just push-all` uses `scripts/remotes.nu` for GitHub, both Gitea servers and

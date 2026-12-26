@@ -32,6 +32,22 @@ export def run_fixture [root: path, workspace: path] {
     ^blood --db $store test
     ^blood --db $store check
     ^blood --db $store lint
+    # These sources must be rejected for the named ownership reason, not just
+    # any parser/linker error. Use distinct stores after replacing each source.
+    for case in [[name, diagnostic]; [leak, linear_not_consumed], [double-close, use_after_move]] {
+        let source = ($package | path join negative.blood)
+        cp ($fixture | path join linear-rejections $"($case.name).blood") $source
+        let result = (do { ^blood --db ($workspace | path join $"store-($case.name)") check } | complete)
+        rm $source
+        assert_linear_rejection $case.name $case.diagnostic $result.exit_code $"($result.stdout)($result.stderr)"
+    }
+}
+
+# Reject a passing or unrelated failure from the negative compiler fixtures.
+export def assert_linear_rejection [name: string, diagnostic: string, exit_code: int, output: string] {
+    if $exit_code == 0 or not ($output | str contains $diagnostic) {
+        error make {msg: $"Expected ($name) to fail with ($diagnostic); exit=($exit_code), output=($output)"}
+    }
 }
 
 # Test-only aliases wrap the same Rust allocation/free exports to count ownership.
@@ -40,10 +56,12 @@ export def instrument_bindings [source: string] {
     let free = '"ffi_demo_rustbuffer_free"'
     let failure = '"uniffi_demo_fn_func_flat_failure"'
     let rich_failure = '"uniffi_demo_fn_func_rich_failure"'
-    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) {
+    let clone = '"uniffi_demo_fn_clone_counter"'
+    let object_free = '"uniffi_demo_fn_free_counter"'
+    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) or not ($source | str contains $clone) or not ($source | str contains $object_free) {
         error make {msg: "fixture bindings missing expected RustBuffer or failure exports"}
     }
-    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"'
+    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"' | str replace --all $clone '"uniffi_test_object_clone"' | str replace --all $object_free '"uniffi_test_object_free"'
 }
 
 export def run_ownership_probe [root: path, workspace: path] {

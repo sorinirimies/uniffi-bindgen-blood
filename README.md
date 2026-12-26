@@ -6,7 +6,8 @@ production or release. Blood 0.0.23 is itself pre-alpha and may change its ABI.
 
 ## Supported today
 
-One UniFFI component containing synchronous standalone functions with `bool`,
+One UniFFI component containing synchronous standalone functions and concrete
+local objects, with `bool`,
 `u8`–`u64`, `i8`–`i64`, `f32`, `f64`, owned `String`, owned `Vec<u8>`
 (UniFFI `bytes`), and `void` in their signatures. Nested `Option` and `Vec`
 values are generated recursively for numeric and boolean scalars, `String`,
@@ -16,8 +17,8 @@ non-recursive enums use `Enum_<name>` with `V_<variant>` variants and payload
 fields `f_0`, `f_1`, etc. Maps use Blood `Map<K, V>` with string, boolean or
 signed/unsigned integer keys and supported values. Empty, recursive, remote and
 method-bearing records, recursive, remote, non-exhaustive and method-bearing
-enums, unsupported map keys, objects, callbacks, async functions
-and multiple components are rejected. Local, non-recursive declared error enums
+enums, unsupported map keys, nested objects, object traits and callbacks, async
+functions and multiple components are rejected. Local, non-recursive declared error enums
 are supported as function failures, but not as ordinary values or nested fields. Only representative nested shapes have
 been linked tested; support does not establish that every nesting depth works
 in Blood 0.0.23. Blood wrappers use `str` and `Vec<u8>` for strings and bytes. Booleans
@@ -59,6 +60,39 @@ that Rust-owned buffer is live. This representation has only been linked and
 exercised on Linux x86-64; other 64-bit ABIs remain unverified. The public
 `UniffiFfi` and `UniffiBloodCopy` services are raw FFI seams; callers must use
 the wrappers, not invoke the services directly.
+
+## Concrete objects and ownership
+
+Local concrete objects are generated as linear `Object_<name>` handles.
+`f_<name>_<constructor>` creates one; `f_<name>_<method>` borrows the Blood
+handle while cloning the Rust handle for UniFFI's consuming direct-call ABI.
+Standalone function inputs and results also support direct concrete objects;
+`clone_<name>` creates another owner, and `close_<name>(move value)` consumes
+one. Every successful owner must be closed exactly once, including on failure
+paths. Blood 0.0.23 rejects tested leaks and double closes, but its ownership
+checker is pre-alpha; this is not a proof of safety. Do not construct handles or
+call raw FFI services yourself. The native library remains trusted.
+
+For fallible scopes, arrange cleanup before the next `?`, for example (replace
+`Counter` with your own type):
+
+```blood
+priv fn close_counter_quiet(move value: Object_Counter) needs { UniffiFfi } {
+    let _ignored = try close_Counter(move value)
+}
+// Inside provide { UniffiFfi }:
+let counter = f_Counter_new(42)?
+defer close_counter_quiet(move counter)
+let value = f_Counter_value(counter)?
+```
+
+This cleanup helper intentionally discards close errors; use a different policy
+if those errors matter. Blood defers do **not** run on traps. Object
+constructors and methods may use supported owned values and declared errors;
+methods with declared errors also require `UniffiBloodCopy`. Nested object
+handles, trait objects, foreign implementations and borrowed object parameters
+are not supported. Objects have only been linked-tested in a local package on
+Linux x86-64, not across threads or in a separately fetched package.
 
 ## Build and generate
 
@@ -111,14 +145,18 @@ network access and Clang 16+; unsupported runners fail rather than skip. The
 workflow passed on GitHub for commit [`ad55dd3`](https://github.com/sorinirimies/uniffi-bindgen-blood/actions/runs/51989609427), including the
 linked fixture. Gitea and Forgejo execution has not yet been verified.
 
-The linked fixture exercises scalar boundaries, booleans, empty and Unicode
+The linked fixture exercises concrete object constructors, methods, direct inputs
+and results, clone/close and Rust drop counts, including typed failures and panic.
+Negative compiler fixtures reject an unclosed handle and double close; an injected
+second-clone failure checks cleanup of the first clone and earlier RustBuffer.
+It also exercises scalar boundaries, booleans, empty and Unicode
 strings (including NUL), empty and arbitrary bytes, multiple owned inputs and
 Rust panics, nested records, flat and payload enums and maps with supported key
 types, and both flat and payload declared errors, distinguished from Rust panics.
 Golden and negative tests cover tags, duplicate keys, invalid UTF-8, truncated,
 negative and trailing lengths. A separate linked fixture intercepts real Rust
 allocator/free calls to verify cleanup on allocation failures and that copied,
-malformed, declared-error and panic buffers are freed. Locally, 28 main and 10
+malformed, declared-error and panic buffers are freed. Locally, 29 main and 11
 ownership-probe linked tests passed on Linux x86-64, also with Blood's
 AddressSanitizer mode. These tests are not a leak proof for uninstrumented Rust
 internals.
@@ -144,7 +182,8 @@ pushing. Individual remotes can be inspected with `git remote -v`.
   package consumption with Blood 0.0.23.
 - Verify strings and bytes in a separately consumed Blood package and on another ABI;
   use allocator instrumentation and ASan beyond the existing Linux fixture.
-- Add objects, callbacks, async and multiple components with explicit lifetime
-  and thread-safety tests.
+- Expand object coverage to nested handles, trait interfaces, fetched packages
+  and threads with explicit lifetime and thread-safety tests. Add callbacks, async
+  and multiple components.
 - Run an upstream UniFFI fixture suite; the pinned CI fixture currently covers
   only scalars, owned strings/bytes, representative records and recursive containers on Linux x86-64.

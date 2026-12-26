@@ -2,6 +2,9 @@ priv extern service Probe {
     fn reset(nth: u64) = "uniffi_test_reset"
     fn allocated() -> u64 = "uniffi_test_allocated"
     fn freed() -> u64 = "uniffi_test_freed"
+    fn object_reset(nth: u64) = "uniffi_test_object_reset"
+    fn object_clones() -> u64 = "uniffi_test_object_clones"
+    fn object_frees() -> u64 = "uniffi_test_object_frees"
 }
 
 test "failed allocation releases previously prepared buffers" {
@@ -159,5 +162,29 @@ test "regression malformed payload error and unknown status free buffer exactly 
             if which == 13 { assert(code == 9) } else { assert(code == -2) }
             assert(Probe.freed() == 1)
         }
+    }
+}
+
+priv fn close_counter_quiet(move value: Object_Counter) needs { UniffiFfi } {
+    let _ignored = try close_Counter(move value)
+}
+
+test "regression later object clone failure frees earlier clone and input" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let before = f_object_drop_count()?
+        if true {
+            let obj = f_Counter_new(7)?
+            defer close_counter_quiet(move obj)
+            Probe.reset(0)
+            Probe.object_reset(2)
+            let result = try f_two_counter_values(obj, obj, "owned")
+            let .Err(error) = result else { assert(false); return }
+            assert(error.code == 9)
+            assert(Probe.object_clones() == 2)
+            assert(Probe.object_frees() == 1)
+            assert(Probe.allocated() == 1 && Probe.freed() == 1)
+            assert(f_object_drop_count()? == before)
+        }
+        assert(f_object_drop_count()? == before + 1)
     }
 }

@@ -62,3 +62,20 @@ RustBuffer uniffi_test_rich_failure(uint8_t which, RustCallStatus *status) {
     }
     return result;
 }
+
+/* Fail a chosen object clone while forwarding other clones/frees to Rust. */
+extern uint64_t uniffi_demo_fn_clone_counter(uint64_t, RustCallStatus *);
+extern void uniffi_demo_fn_free_counter(uint64_t, RustCallStatus *);
+static _Thread_local uint64_t object_clones, object_frees, object_fail_at;
+void uniffi_test_object_reset(uint64_t nth) { object_clones = object_frees = 0; object_fail_at = nth; }
+uint64_t uniffi_test_object_clones(void) { return object_clones; }
+uint64_t uniffi_test_object_frees(void) { return object_frees; }
+uint64_t uniffi_test_object_clone(uint64_t handle, RustCallStatus *status) {
+    object_clones++;
+    if (object_clones == object_fail_at) { status->code = 9; return 0; }
+    return uniffi_demo_fn_clone_counter(handle, status);
+}
+void uniffi_test_object_free(uint64_t handle, RustCallStatus *status) {
+    object_frees++;
+    uniffi_demo_fn_free_counter(handle, status);
+}
