@@ -92,11 +92,8 @@ same fixture on Linux x86-64 using `nu scripts/ci/blood_ci.nu`. The script
 fetches the official 0.0.23 archive, checks the committed SHA-256 before
 extracting, and removes the compiler afterwards. CI runners need Linux x86-64,
 network access and Clang 16+; unsupported runners fail rather than skip. The
-workflow passed on GitHub for commit `65a332e`, including fifteen main and five
-ownership-probe linked tests. The recursive container tests also passed locally.
-Gitea and Forgejo execution has not yet been verified. This increment was locally
-verified with 18 main and 6 ownership-probe tests; the previous GitHub run did
-not include the new record tests.
+workflow passed on GitHub for commit `5c47245`, including 18 main and 6
+ownership-probe linked tests. Gitea and Forgejo execution has not yet been verified.
 
 The linked fixture exercises scalar boundaries, booleans, empty and Unicode
 strings (including NUL), empty and arbitrary bytes, multiple owned inputs and
