@@ -1,0 +1,24 @@
+test "independent components share one library" {
+    provide { uniffi_alpha.UniffiFfi, uniffi_alpha.UniffiBloodCopy, uniffi_alpha.UniffiBloodAsync, uniffi_beta.UniffiFfi, uniffi_beta.UniffiBloodCopy, uniffi_beta.UniffiBloodAsync } {
+        assert(uniffi_alpha.f_echo("hello")? == "alpha:hello")
+        assert(uniffi_alpha.f_work(40)? == 41)
+        assert(uniffi_beta.f_echo("hello")? == "beta:hello")
+        assert(uniffi_beta.f_work(40)? == 42)
+        assert(match uniffi_alpha.f_ordinary_problem(false)? {
+            .V_Good => true
+            .V_Other => false
+        })
+        assert(match uniffi_alpha.f_ordinary_problem(true)? {
+            .V_Good => false
+            .V_Other => true
+        })
+        assert(uniffi_beta.f_failure(false)? == 7u32)
+        let failed = try { uniffi_beta.f_failure(true)?; false } catch {
+            uniffi_beta.Error_Problem { value } => match value {
+                .V_Bad => true
+            }
+            uniffi_beta.UniffiError { .. } => false
+        }
+        assert(failed)
+    }
+}

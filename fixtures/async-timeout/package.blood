@@ -1,0 +1,13 @@
+Package {
+    name: "async_timeout_test"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_async_timeout_*", "ffi_async_timeout_*", "uniffi_blood_wait_*", "uniffi_blood_timed_wait_*", "uniffi_blood_copy_*", "timeout_test_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_async.c", "uniffi_blood_copy.c", "probe.c"]
+            libs: ["async_timeout", "pthread"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

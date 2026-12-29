@@ -20,6 +20,22 @@ struct Cli {
     /// Limit output to the named Rust crate.
     #[arg(long = "crate")]
     crate_name: Option<String>,
+    /// Namespace for a single selected component. Choose a name distinct from
+    /// all other namespaces in the consumer package.
+    #[arg(long)]
+    namespace: Option<String>,
+    /// Opt in to the native C ABI bridge for supported sync functions and concrete object methods.
+    #[arg(long)]
+    native_scalar_bridge: bool,
+    /// Generate an optional-object facade: NAME=NONE_EXPORT,SOME_EXPORT. Repeatable.
+    #[arg(
+        long = "optional-object-facade",
+        value_name = "NAME=NONE_EXPORT,SOME_EXPORT"
+    )]
+    optional_object_facade: Vec<String>,
+    /// Generate timeout wrappers for supported standalone scalar async calls.
+    #[arg(long)]
+    async_timeouts: bool,
 }
 
 /// Run the command-line generator.
@@ -29,7 +45,12 @@ pub fn run() -> Result<()> {
         bail!("source must be a UniFFI library or UDL file");
     }
     bindgen::generate(
-        &codegen::Generator,
+        &codegen::Generator {
+            namespace: cli.namespace,
+            native_scalar_bridge: cli.native_scalar_bridge,
+            async_timeouts: cli.async_timeouts,
+            optional_object_facades: cli.optional_object_facade,
+        },
         &bindgen::GenerateRequest {
             source: &cli.source,
             out_dir: &cli.out_dir,

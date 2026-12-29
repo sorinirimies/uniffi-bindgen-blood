@@ -1,0 +1,28 @@
+// Real upstream records, payload enum maps, and a linear concrete object.
+test "records enums and payload maps" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let input = Record_Dictionnaire { f_un: Enum_Enumeration.V_Deux, f_deux: true, f_petit_nombre: 255u8, f_gros_nombre: 18446744073709551615u64 }
+        let output = f_copie_dictionnaire(input)?
+        assert(output.f_un is Enum_Enumeration.V_Deux)
+        assert(output.f_deux && output.f_petit_nombre == 255u8 && output.f_gros_nombre == 18446744073709551615u64)
+        assert(f_switcheroo(false)? && !f_switcheroo(true)?)
+        let values = Map.new<str, Enum_EnumerationAvecDonnees>()
+        values.insert("nul\0é", Enum_EnumerationAvecDonnees.V_Deux { f_0: 42u32, f_1: "café\0🦀" })
+        let got = f_copie_carte(values)?
+        let .Some(Enum_EnumerationAvecDonnees.V_Deux { f_0, f_1 }) = got.lookup("nul\0é") else { assert(false); return }
+        assert(f_0 == 42u32 && f_1 == "café\0🦀")
+    }
+}
+
+test "concrete object clone methods and close" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let value = f_Retourneur_new()?
+        defer { try { close_Retourneur(move value)? } catch { UniffiError { code: _ } => assert(false) } }
+        assert(f_Retourneur_identique_boolean(value, true)?)
+        assert(!f_Retourneur_identique_boolean(value, false)?)
+        assert(f_Retourneur_identique_string(value, "nul\0é")? == "nul\0é")
+        let other = clone_Retourneur(value)?
+        defer { try { close_Retourneur(move other)? } catch { UniffiError { code: _ } => assert(false) } }
+        assert(f_Retourneur_identique_u64(other, 18446744073709551615u64)? == 18446744073709551615u64)
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "native_object_bridge_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+object_input = []
+object_input_owned = []
+object_input_async = []
+object_input_method = []
+object_input_error = []
+object_method_owned = []
+object_method_async = []
+object_async = []
+object_nested = []
+object_owned_argument = []
+constructor_owned = []
+constructor_error = []
+constructor_async = []
+
+[dependencies]
+uniffi = "0.33"

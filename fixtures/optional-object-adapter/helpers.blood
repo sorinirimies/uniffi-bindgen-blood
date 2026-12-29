@@ -1,0 +1,11 @@
+// Test-only cleanup helpers for linear owners returned by the generated facade.
+priv fn close_item_quiet(move item: Object_Item) needs { UniffiFfi } {
+    let _ignored = try close_Item(move item)
+}
+
+pub fn close_optional_item(move value: Option<Object_Item>) needs { UniffiFfi } {
+    match move value {
+        .Some(item) => close_item_quiet(move item)
+        .None => {}
+    }
+}

@@ -1,0 +1,3 @@
+fn leak_transfer() needs { UniffiFfi } fails { UniffiError } {
+    let transfer = f_make_transfer(0, false)?
+}

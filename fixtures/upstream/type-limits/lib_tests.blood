@@ -1,0 +1,20 @@
+// Behavioral checks for upstream UniFFI 0.33 type-limits.
+test "scalar boundaries and owned values" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_take_u8(255u8)? == 255u8)
+        assert(f_take_i8(-128i8)? == -128i8)
+        assert(f_take_u16(65535u16)? == 65535u16)
+        assert(f_take_i32(-2147483648i32)? == -2147483648i32)
+        assert(f_take_u64(18446744073709551615u64)? == 18446744073709551615u64)
+        assert(f_take_f32(1.25f32)? == 1.25f32)
+        assert(f_take_f64(-2.5f64)? == -2.5f64)
+        assert(f_take_string("nul\0café 🦀")? == "nul\0café 🦀")
+        let bytes = Vec.new<u8>()
+        bytes.push(0u8)
+        bytes.push(255u8)
+        let output = f_take_bytes(bytes)?
+        assert(output.len() == 2)
+        assert(output.view_of()[0] == 0)
+        assert(output.view_of()[1] == 255)
+    }
+}

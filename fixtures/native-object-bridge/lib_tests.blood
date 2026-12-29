@@ -1,0 +1,231 @@
+extern service ObjectProbe {
+    fn fail_clone() = "object_test_fail_clone"
+    fn wrong_checksum() = "object_test_wrong_checksum"
+    fn null_clone() = "object_test_null_clone"
+    fn null_make() = "object_test_null_make"
+    fn fail_free() = "object_test_fail_free"
+    fn buffer_frees() -> u64 = "object_test_buffer_frees"
+    fn object_frees() -> u64 = "object_test_object_frees"
+    fn clone_calls() -> u64 = "object_test_clone_calls"
+    fn value_calls() -> u64 = "object_test_value_calls"
+    fn wrong_constructor_checksum() = "object_test_wrong_constructor_checksum"
+    fn wrong_contract() = "object_test_wrong_contract"
+    fn wrong_inspect_checksum() = "object_test_wrong_inspect_checksum"
+    fn constructor_calls() -> u64 = "object_test_constructor_calls"
+}
+
+priv fn close_quiet(move value: Object_Counter) needs { UniffiScalarBridge } {
+    let _ignored = try close_Counter(move value)
+}
+
+test "owned method results preserve the borrowed owner" {
+    provide { UniffiScalarBridge, ObjectProbe } {
+        let before = f_drops()?
+        let buffers = ObjectProbe.buffer_frees()
+        if true {
+            let value = f_make(42, false)?
+            defer close_quiet(move value)
+            assert(f_Counter_message(value, true, false)? == "")
+            assert(f_Counter_message(value, false, false)? == "counter=42\0é")
+            let empty = f_Counter_bytes(value, true)?
+            assert(empty.len() == 0)
+            let bytes = f_Counter_bytes(value, false)?
+            assert(bytes.len() == 3 && bytes[0] == 0 && bytes[1] == 255 && bytes[2] == 42)
+            assert(ObjectProbe.buffer_frees() == buffers + 4)
+            let panic = try f_Counter_message(value, false, true)
+            let .Err(error) = panic else { assert(false); return }
+            assert(error.code == 2 && ObjectProbe.buffer_frees() == buffers + 5)
+            ObjectProbe.fail_clone()
+            let clone = try f_Counter_bytes(value, false)
+            let .Err(clone_error) = clone else { assert(false); return }
+            assert(clone_error.code == 2 && ObjectProbe.buffer_frees() == buffers + 6)
+            assert(f_Counter_value(value)? == 42 && f_drops()? == before)
+        }
+        assert(f_drops()? == before + 1)
+    }
+}
+
+test "standalone direct object inputs borrow and transfer one clone" {
+    provide { UniffiScalarBridge, ObjectProbe } {
+        let before = f_drops()?
+        let calls = f_object_calls()?
+        let clones = ObjectProbe.clone_calls()
+        let buffers = ObjectProbe.buffer_frees()
+        if true {
+            let original = f_make(42, false)?
+            defer close_quiet(move original)
+            ObjectProbe.wrong_contract()
+            let bad_contract = try { f_inspect(original, false, false)?; false } catch { UniffiError { code } => code == -1 }
+            assert(bad_contract)
+            ObjectProbe.wrong_inspect_checksum()
+            let bad_checksum = try { f_inspect(original, false, false)?; false } catch { UniffiError { code } => code == -1 }
+            assert(bad_checksum)
+            assert(ObjectProbe.clone_calls() == clones)
+            assert(f_object_calls()? == calls)
+            ObjectProbe.fail_clone()
+            let bad_clone = try { f_inspect(original, false, false)?; false } catch { UniffiError { code } => code == 2 }
+            assert(bad_clone)
+            ObjectProbe.null_clone()
+            let null_clone = try { f_inspect(original, false, false)?; false } catch { UniffiError { code } => code == -2 }
+            assert(null_clone)
+            assert(f_object_calls()? == calls)
+            assert(ObjectProbe.buffer_frees() == buffers + 1)
+            assert(f_inspect(original, false, false)?)
+            assert(!f_inspect(original, true, false)?)
+            let panicked = try { f_inspect(original, false, true)?; false } catch { UniffiError { code } => code == 2 }
+            assert(panicked)
+            assert(ObjectProbe.buffer_frees() == buffers + 2)
+            assert(f_object_calls()? == calls + 3)
+            f_mark(true, original)?
+            assert(f_object_calls()? == calls + 4)
+            let other = f_alias(original)?
+            close_Counter(move other)?
+            assert(f_Counter_value(original)? == 42)
+            assert(f_drops()? == before)
+        }
+        assert(f_drops()? == before + 1)
+    }
+}
+
+test "generated scalar constructors check checksums and own results" {
+    provide { UniffiScalarBridge, ObjectProbe } {
+        let before = f_drops()?
+        let constructions = f_constructions()?
+        let calls = ObjectProbe.constructor_calls()
+        let buffers = ObjectProbe.buffer_frees()
+        ObjectProbe.wrong_contract()
+        let wrong_contract = try {
+            let unexpected = f_Counter_new(31, true, false)?
+            close_quiet(move unexpected)
+            false
+        } catch { UniffiError { code } => code == -1 }
+        assert(wrong_contract)
+        assert(ObjectProbe.constructor_calls() == calls)
+        assert(f_constructions()? == constructions)
+        ObjectProbe.wrong_constructor_checksum()
+        let rejected = try {
+            let unexpected = f_Counter_new(31, true, false)?
+            close_quiet(move unexpected)
+            false
+        } catch { UniffiError { code } => code == -1 }
+        assert(rejected)
+        assert(ObjectProbe.constructor_calls() == calls)
+        assert(f_constructions()? == constructions)
+        if true {
+            let first = f_Counter_new(31, true, false)?
+            defer close_quiet(move first)
+            let second = f_Counter_new(31, false, false)?
+            defer close_quiet(move second)
+            let third = f_Counter_named(31)?
+            defer close_quiet(move third)
+            assert(f_Counter_value(first)? == 31)
+            assert(f_Counter_value(second)? == 0)
+            assert(f_Counter_value(third)? == 32)
+            let copied = clone_Counter(first)?
+            close_Counter(move copied)?
+            assert(f_drops()? == before)
+            let failed = try {
+                let unexpected = f_Counter_new(31, true, true)?
+                close_quiet(move unexpected)
+                false
+            } catch { UniffiError { code } => code == 2 }
+            assert(failed)
+            assert(ObjectProbe.buffer_frees() == buffers + 1)
+            assert(f_constructions()? == constructions + 4)
+        }
+        assert(f_drops()? == before + 3)
+    }
+}
+
+test "generated object bridge clones closes and handles panic" {
+    provide { UniffiScalarBridge, ObjectProbe } {
+        let before = f_drops()?
+        let object_frees = ObjectProbe.object_frees()
+        let buffer_frees = ObjectProbe.buffer_frees()
+        let clone_calls = ObjectProbe.clone_calls()
+        let value_calls = ObjectProbe.value_calls()
+        if true {
+            let first = f_make(42, false)?
+            defer close_quiet(move first)
+            ObjectProbe.wrong_checksum()
+            let wrong_checksum = try { f_Counter_value(first)?; false } catch { UniffiError { code } => code == -1 }
+            assert(wrong_checksum)
+            assert(ObjectProbe.clone_calls() == clone_calls)
+            assert(ObjectProbe.value_calls() == value_calls)
+            assert(f_Counter_value(first)? == 42)
+            assert(f_Counter_value(first)? == 42)
+            assert(f_Counter_matches(first, 42, false)?)
+            assert(!f_Counter_matches(first, 42, true)?)
+            assert(!f_Counter_matches(first, 41, false)?)
+            assert(f_Counter_matches(first, 41, true)?)
+            f_Counter_verify(first, false)?
+            let failed_method = try {
+                f_Counter_verify(first, true)?
+                false
+            } catch { UniffiError { code } => code == 2 }
+            assert(failed_method)
+            assert(ObjectProbe.clone_calls() == clone_calls + 8)
+            assert(ObjectProbe.buffer_frees() == buffer_frees + 1)
+            assert(f_drops()? == before)
+            ObjectProbe.fail_clone()
+            let failed_method_clone = try { f_Counter_value(first)?; false } catch { UniffiError { code } => code == 2 }
+            assert(failed_method_clone)
+            assert(ObjectProbe.buffer_frees() == buffer_frees + 2)
+            assert(ObjectProbe.value_calls() == value_calls + 2)
+            ObjectProbe.null_clone()
+            let null_method_clone = try { f_Counter_value(first)?; false } catch { UniffiError { code } => code == -2 }
+            assert(null_method_clone)
+            assert(ObjectProbe.value_calls() == value_calls + 2)
+            assert(f_Counter_value(first)? == 42)
+            if true {
+                let other = clone_Counter(first)?
+                defer close_quiet(move other)
+                assert(f_drops()? == before)
+                ObjectProbe.fail_clone()
+                let failed_clone = try {
+                    let unexpected = clone_Counter(first)?
+                    close_quiet(move unexpected)
+                    false
+                } catch { UniffiError { code } => code == 2 }
+                assert(failed_clone)
+                ObjectProbe.null_clone()
+                let null_clone = try {
+                    let unexpected = clone_Counter(first)?
+                    close_quiet(move unexpected)
+                    false
+                } catch { UniffiError { code } => code == -2 }
+                assert(null_clone)
+                ObjectProbe.null_make()
+                let null_make = try {
+                    let unexpected = f_make(0, false)?
+                    close_quiet(move unexpected)
+                    false
+                } catch { UniffiError { code } => code == -2 }
+                assert(null_make)
+                assert(ObjectProbe.buffer_frees() == buffer_frees + 3)
+                assert(ObjectProbe.object_frees() == object_frees)
+                let failed_make = try {
+                    let unexpected = f_make(0, true)?
+                    close_quiet(move unexpected)
+                    false
+                } catch { UniffiError { code } => code == 2 }
+                assert(failed_make)
+                assert(ObjectProbe.buffer_frees() == buffer_frees + 4)
+                assert(f_drops()? == before)
+            }
+            assert(f_drops()? == before)
+        }
+        assert(f_drops()? == before + 1)
+        assert(ObjectProbe.object_frees() == object_frees + 2)
+        let last = f_make(5, false)?
+        ObjectProbe.fail_free()
+        let failed_close = try {
+            close_Counter(move last)?
+            false
+        } catch { UniffiError { code } => code == 2 }
+        assert(failed_close)
+        assert(ObjectProbe.buffer_frees() == buffer_frees + 5)
+        assert(ObjectProbe.object_frees() == object_frees + 3)
+        assert(f_drops()? == before + 2)
+    }
+}

@@ -5,7 +5,7 @@
 use std/assert
 use runner.nu *
 use ../ci/deps_update.nu [present commit_message series lock_versions downgrades pins pins_changed next_patch upgrade_message]
-use ../ci/publish_crate.nu [already_published package_args]
+use ../ci/publish_crate.nu [already_published package_args validate_publish_request]
 use ../ci/apt.nu [commands]
 use ../ci/extra_checks.nu [has_features semver_skip]
 use ../ci/size_budget.nu [profile_problems budget_kb verdicts]
@@ -80,6 +80,13 @@ def "test publish_crate: one -p per crate, in order" [] {
     assert equal (package_args []) []
 }
 
+def "test publish_crate: required publication rejects empty crates and missing token" [] {
+    assert error { validate_publish_request [] "secret" true }
+    assert error { validate_publish_request [demo] "" true }
+    validate_publish_request [demo] "secret" true
+    validate_publish_request [demo] "" false
+}
+
 def "test check_static: both ldd wordings are static" [] {
     assert (is_static "\tnot a dynamic executable")
     assert (is_static "\tstatically linked")
@@ -145,8 +152,19 @@ def "test auto_merge: the sweep merges green prs, rebases conflicts and waits ot
     assert equal (sweep_action ($pr | update author {login: "someone"})) "wait"
 }
 
-def "test gitea_release: payload carries tag, title and notes" [] {
-    assert equal (release_payload "v1.2.3" "KV" "notes") { tag_name: "v1.2.3", name: "KV v1.2.3", body: "notes" }
+def "test gitea_release: payload carries tag, title, notes and prerelease state" [] {
+    assert equal (release_payload "v1.2.3" "KV" "notes") { tag_name: "v1.2.3", name: "KV v1.2.3", body: "notes", prerelease: false }
+    assert equal (release_payload "v0.1.0-alpha.1" "KV" "notes").prerelease true
+}
+
+def "test prune_releases: alpha skips before any github or gitea access" [] {
+    let script = ($env.FILE_PWD | path join .. ci prune_releases.nu)
+    let gh = (do { ^nu $script 'v0.1.0-alpha.1' } | complete)
+    assert equal $gh.exit_code 0
+    assert ($gh.stderr | str contains 'no assets deleted')
+    let gitea = (do { ^nu $script 'v0.1.0-alpha.1' --gitea-api 'http://127.0.0.1:1' } | complete)
+    assert equal $gitea.exit_code 0
+    assert ($gitea.stderr | str contains 'no assets deleted')
 }
 
 def "test actions_update: finds every action and major" [] {

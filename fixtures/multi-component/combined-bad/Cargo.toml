@@ -1,0 +1,21 @@
+[package]
+name = "combined-bad"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+unsupported = ["gamma/unsupported"]
+unsupported-error = ["gamma/unsupported-error"]
+unsupported-enum = ["gamma/unsupported-enum"]
+unsupported-payload-cycle = ["gamma/unsupported-payload-cycle"]
+unsupported-error-field = ["gamma/unsupported-error-field"]
+error-only = ["gamma/error-only"]
+
+[dependencies]
+gamma = { path = "../gamma" }
+alpha = { path = "../alpha" }
+beta = { path = "../beta" }

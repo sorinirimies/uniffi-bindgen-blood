@@ -1,0 +1,13 @@
+[package]
+name = "native_flat_error_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+uniffi = "0.33"

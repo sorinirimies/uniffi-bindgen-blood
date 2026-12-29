@@ -1,0 +1,13 @@
+Package {
+    name: "scalar_bridge_test"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_blood_scalar_*", "scalar_test_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_scalar_bridge.c", "probe.c"]
+            libs: ["scalar_bridge_fixture"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

@@ -1,0 +1,13 @@
+Package {
+    name: "upstream_rondpoint"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_uniffi_rondpoint_*", "ffi_uniffi_rondpoint_*", "uniffi_blood_copy_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_copy.c"]
+            libs: ["uniffi_rondpoint"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

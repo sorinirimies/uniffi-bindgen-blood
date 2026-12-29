@@ -41,6 +41,16 @@ def "test workflows: both hosts run the linked blood fixture in the gate" [] {
     }
 }
 
+def "test workflows: arm64 runs only the scalar bridge with pinned compiler" [] {
+    let job = (open (root | path join .github workflows ci.yml)).jobs.scalar-bridge-arm64
+    assert equal $job.runs-on 'ubuntu-24.04-arm'
+    let runs = ($job.steps | each {|step| $step.run? | default '' })
+    let deps = ($runs | enumerate | where item == 'nu scripts/ci/blood_deps.nu --scalar-arm' | get -o index.0)
+    let fixture = ($runs | enumerate | where item == 'nu scripts/ci/blood_ci.nu --scalar-only' | get -o index.0)
+    assert ($deps != null and $fixture != null and $deps < $fixture)
+    assert not ('nu scripts/ci/blood_ci.nu' in $runs)
+}
+
 def "test workflows: gitea bumps its actions nightly" [] {
     assert equal (cron ".gitea" "actions-update.yml") ["45 2 * * *"]
     assert (root | path join ".github" "dependabot.yml" | path exists) "GitHub uses Dependabot"

@@ -1,0 +1,13 @@
+// Installed by the fixture runner beside generated bindings and the native library.
+Package {
+    name: "demo_bindings"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["uniffi_demo_*", "ffi_demo_*", "uniffi_blood_copy_*", "uniffi_blood_wait_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_copy.c", "uniffi_blood_async_demo_bindings.c"]
+            libs: ["demo", "pthread"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

@@ -1,0 +1,6 @@
+pub fn clone_optional_without_handle_clone() needs { OptionalProbe } {
+    let value: Option<Counter> = .Some(new_counter(7))
+    let duplicate = value.clone()
+    close_optional(move value)
+    close_optional(move duplicate)
+}

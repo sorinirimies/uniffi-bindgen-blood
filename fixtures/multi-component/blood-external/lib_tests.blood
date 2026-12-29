@@ -1,0 +1,197 @@
+test "external record uses defining type and calling allocator" {
+    provide { uniffi_gamma.UniffiFfi, uniffi_gamma.UniffiBloodCopy } {
+        let bytes = Vec.new<u8>(); bytes.push(0u8); bytes.push(255u8)
+        let words = Vec.new<str>(); words.push("hé\0"); words.push("")
+        let flags = Vec.new<bool>(); flags.push(true); flags.push(false)
+        let counts = Map.new<str, u32>(); counts.insert("é\0", 42u32); counts.insert("", 7u32)
+        let input = uniffi_alpha.Record_Item { f_number: 41u32, f_enabled: true, f_text: "hé\0world", f_bytes: bytes, f_words: .Some(words), f_flags: flags, f_counts: counts }
+        let output = uniffi_gamma.f_external(input)?
+        assert(output.f_number == 42u32)
+        assert(output.f_enabled == false)
+        assert(output.f_text == "hé\0world")
+        assert(output.f_bytes.len() == 2u64)
+        assert(output.f_bytes[0] == 0u8)
+        assert(output.f_bytes[1] == 255u8)
+        match output.f_words {
+            .Some(words) => { assert(words.len() == 2u64); assert(words[0] == "hé\0"); assert(words[1] == "") },
+            .None => assert(false),
+        }
+        assert(output.f_flags.len() == 2u64)
+        assert(output.f_flags[0] == true); assert(output.f_flags[1] == false)
+        assert(output.f_counts.lookup("é\0") == .Some(42u32))
+        assert(output.f_counts.lookup("") == .Some(7u32))
+        let second = uniffi_gamma.f_external(output)?
+        assert(second.f_number == 43u32)
+        assert(second.f_enabled == true)
+        let empty = uniffi_alpha.Record_Item { f_number: 0u32, f_enabled: false, f_text: "", f_bytes: Vec.new<u8>(), f_words: .None, f_flags: Vec.new<bool>(), f_counts: Map.new<str, u32>() }
+        let empty_output = uniffi_gamma.f_external(empty)?
+        assert(empty_output.f_words == .None)
+        assert(empty_output.f_flags.len() == 0u64)
+        assert(empty_output.f_counts.len() == 0u64)
+    }
+}
+
+test "external nested records use owner types and caller allocator" {
+    uniffi_gamma.verify_external_nested_record_malformed_wire()
+    provide { uniffi_gamma.UniffiFfi, uniffi_gamma.UniffiBloodCopy } {
+        let first = uniffi_alpha.Record_Item { f_number: 1u32, f_enabled: true, f_text: "hé\0", f_bytes: Vec.new<u8>(), f_words: .None, f_flags: Vec.new<bool>(), f_counts: Map.new<str, u32>() }
+        let second = uniffi_alpha.Record_Item { f_number: 2u32, f_enabled: false, f_text: "world", f_bytes: Vec.new<u8>(), f_words: .None, f_flags: Vec.new<bool>(), f_counts: Map.new<str, u32>() }
+        let leaf = uniffi_alpha.Record_Leaf { f_label: "leaf\0🦀", f_count: 7u32 }
+        let inner = uniffi_alpha.Record_Inner { f_leaf: leaf }
+        let value = uniffi_alpha.Record_NestedItem { f_first: first, f_second: second, f_inner: inner }
+        let result = uniffi_gamma.f_external_nested(value)?
+        assert(result.f_first.f_number == 11u32)
+        assert(result.f_first.f_text == "hé\0")
+        assert(result.f_first.f_enabled == true)
+        assert(result.f_second.f_number == 2u32)
+        assert(result.f_second.f_enabled == true)
+        assert(result.f_second.f_text == "world")
+        assert(result.f_inner.f_leaf.f_label == "leaf\0🦀")
+        assert(result.f_inner.f_leaf.f_count == 9u32)
+    }
+}
+
+test "external records inside option sequence and map use caller codecs" {
+    uniffi_gamma.verify_external_record_containers_malformed_wire()
+    provide { uniffi_gamma.UniffiFfi, uniffi_gamma.UniffiBloodCopy } {
+        let values = Vec.new<uniffi_alpha.Record_Item>()
+        values.push(uniffi_alpha.Record_Item { f_number: 9u32, f_enabled: true, f_text: "é\0", f_bytes: Vec.new<u8>(), f_words: .None, f_flags: Vec.new<bool>(), f_counts: Map.new<str, u32>() })
+        let leaves = Vec.new<Option<uniffi_alpha.Record_Leaf>>()
+        leaves.push(.Some(uniffi_alpha.Record_Leaf { f_label: "leaf🦀", f_count: 7u32 }))
+        leaves.push(.None)
+        let map = Map.new<str, Vec<Option<uniffi_alpha.Record_Leaf>>>()
+        map.insert("key\0", leaves)
+        let input = uniffi_alpha.Record_Deep { f_values: values, f_maybe: .Some(uniffi_alpha.Record_Leaf { f_label: "optional", f_count: 3u32 }), f_by_name: map }
+        let output = uniffi_gamma.f_external_deep(input)?
+        assert(output.f_values.len() == 1u64)
+        assert(output.f_values[0].f_number == 9u32)
+        assert(output.f_values[0].f_enabled)
+        assert(output.f_values[0].f_text == "é\0")
+        match output.f_maybe { .Some(leaf) => assert(leaf.f_count == 3u32), .None => assert(false) }
+        match output.f_by_name.lookup("key\0") {
+            .Some(items) => {
+                assert(items.len() == 2u64)
+                match items[0] { .Some(leaf) => assert(leaf.f_label == "leaf🦀"), .None => assert(false) }
+                match items[1] { .None => {}, .Some(_) => assert(false) }
+            },
+            .None => assert(false),
+        }
+        let empty = uniffi_alpha.Record_Deep { f_values: Vec.new<uniffi_alpha.Record_Item>(), f_maybe: .None, f_by_name: Map.new<str, Vec<Option<uniffi_alpha.Record_Leaf>>>() }
+        let result = uniffi_gamma.f_external_deep(empty)?
+        assert(result.f_values.len() == 0u64)
+        assert(result.f_by_name.len() == 0u64)
+        match result.f_maybe { .None => {}, .Some(_) => assert(false) }
+    }
+}
+
+test "external enum uses owner type and caller codecs" {
+    uniffi_gamma.verify_external_enum_malformed_wire()
+    provide { uniffi_gamma.UniffiFfi, uniffi_gamma.UniffiBloodCopy, uniffi_beta.UniffiFfi, uniffi_beta.UniffiBloodCopy } {
+        let failed = try { uniffi_beta.f_failure(true)?; false } catch {
+            uniffi_beta.Error_Problem { value } => match value { .V_Bad => true }
+            uniffi_beta.UniffiError { .. } => false
+        }
+        assert(failed)
+        let first = uniffi_gamma.f_external_problem(uniffi_alpha.Enum_Problem.V_Good)?
+        match first { .V_Good => {}, .V_Other => assert(false) }
+        let second = uniffi_gamma.f_external_problem(uniffi_alpha.Enum_Problem.V_Other)?
+        match second { .V_Good => assert(false), .V_Other => {} }
+        let empty = uniffi_gamma.f_external_message(uniffi_alpha.Enum_Message.V_Empty)?
+        match empty { .V_Empty => {}, _ => assert(false) }
+        let words = Vec.new<str>(); words.push("hé\0"); words.push("")
+        let text = uniffi_gamma.f_external_message(uniffi_alpha.Enum_Message.V_Text { f_0: "é\0", f_1: true, f_2: .Some(words) })?
+        match text {
+            .V_Text { f_0, f_1, f_2 } => {
+                assert(f_0 == "é\0"); assert(f_1 == true)
+                match f_2 { .Some(w) => { assert(w.len() == 2u64); assert(w[0] == "hé\0") }, .None => assert(false) }
+            },
+            _ => assert(false),
+        }
+        let input = Vec.new<u8>(); input.push(0u8); input.push(255u8)
+        let output = uniffi_gamma.f_external_message(uniffi_alpha.Enum_Message.V_Bytes { f_0: input })?
+        match output {
+            .V_Bytes { f_0 } => { assert(f_0.len() == 2u64); assert(f_0[0] == 0u8); assert(f_0[1] == 255u8) },
+            _ => assert(false),
+        }
+    }
+}
+
+test "external enum and error payloads hold owner records" {
+    provide { uniffi_gamma.UniffiFfi, uniffi_gamma.UniffiBloodCopy, uniffi_gamma.UniffiBloodAsync, uniffi_gamma.ExternalProbe } {
+        let item = uniffi_alpha.Record_Item { f_number: 4u32, f_enabled: true, f_text: "hé\0🦀", f_bytes: Vec.new<u8>(), f_words: .None, f_flags: Vec.new<bool>(), f_counts: Map.new<str, u32>() }
+        let values = Vec.new<Option<uniffi_alpha.Record_Item>>()
+        values.push(.Some(uniffi_alpha.Record_Item { f_number: 4u32, f_enabled: true, f_text: "hé\0🦀", f_bytes: Vec.new<u8>(), f_words: .None, f_flags: Vec.new<bool>(), f_counts: Map.new<str, u32>() })); values.push(.None)
+        let by_name = Map.new<str, Option<uniffi_alpha.Record_Leaf>>()
+        by_name.insert("key\0", .Some(uniffi_alpha.Record_Leaf { f_label: "leaf🦀", f_count: 7u32 }))
+        let output = uniffi_gamma.f_external_deep_message(uniffi_alpha.Enum_DeepMessage.V_Value { f_0: item, f_1: values, f_2: by_name })?
+        match output {
+            .V_Value { f_0, f_1, f_2 } => {
+                assert(f_0.f_number == 4u32); assert(f_0.f_text == "hé\0🦀"); assert(f_1.len() == 2u64)
+                match f_1[0] { .Some(value) => assert(value.f_enabled), .None => assert(false) }
+                match f_1[1] { .None => {}, .Some(_) => assert(false) }
+                match f_2.lookup("key\0") { .Some(.Some(leaf)) => assert(leaf.f_label == "leaf🦀"), _ => assert(false) }
+            },
+            _ => assert(false),
+        }
+        let empty = uniffi_gamma.f_external_deep_message(uniffi_alpha.Enum_DeepMessage.V_Empty)?
+        match empty { .V_Empty => {}, _ => assert(false) }
+        assert(uniffi_gamma.f_external_deep_failure(0u8)? == 17u32)
+        uniffi_gamma.ExternalProbe.reset()
+        let failed = try { uniffi_gamma.f_external_deep_failure(1u8)?; false } catch {
+            uniffi_alpha.Error_DeepFault { value } => match value {
+                .V_Bad { f_0, f_1 } => {
+                    let nested = match f_1[0] { .Some(item) => item.f_number == 42u32, .None => false }
+                    f_0.f_text == "hé\0🦀" && f_0.f_enabled && f_1.len() == 2u64 && nested
+                }
+            }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(failed)
+        assert(uniffi_gamma.ExternalProbe.frees() == 1u64)
+        let async_failed = try { uniffi_gamma.f_external_deep_async_failure(1u8)?; false } catch {
+            uniffi_alpha.Error_DeepFault { value } => match value { .V_Bad { f_0, .. } => f_0.f_number == 42u32 }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(async_failed)
+    }
+}
+
+test "external declared failures retain owner identity and caller allocator" {
+    uniffi_gamma.verify_external_error_malformed_wire()
+    provide { uniffi_gamma.UniffiFfi, uniffi_gamma.UniffiBloodCopy, uniffi_gamma.UniffiBloodAsync, uniffi_gamma.ExternalProbe } {
+        uniffi_gamma.verify_external_error_free()
+        let unit = try { uniffi_gamma.f_external_unit_error()?; false } catch {
+            uniffi_alpha.Error_Fault { value } => match value { .V_Nope => true }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(unit)
+        assert(uniffi_gamma.f_external_flat_failure(0u8)? == 7u32)
+        let flat = try { uniffi_gamma.f_external_flat_failure(1u8)?; false } catch {
+            uniffi_alpha.Error_FlatFault { value } => match value { .V_Missing { message } => message == "missing 🦀", _ => false }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(flat)
+        let flat2 = try { uniffi_gamma.f_external_async_failure(2u8)?; false } catch {
+            uniffi_alpha.Error_FlatFault { value } => match value { .V_Invalid { message } => message == "invalid\0value", _ => false }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(flat2)
+        assert(uniffi_gamma.f_external_payload_failure(0u8)? == "ok")
+        let missing = try { uniffi_gamma.f_external_payload_failure(1u8)?; false } catch {
+            uniffi_alpha.Error_PayloadFault { value } => match value { .V_Missing => true, _ => false }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(missing)
+        let payload = try { uniffi_gamma.f_external_payload_failure(2u8)?; false } catch {
+            uniffi_alpha.Error_PayloadFault { value } => match value {
+                .V_Invalid { f_0, f_1, f_2 } => {
+                    let words_ok = match f_1 { .Some(w) => w.len() == 2u64 && w[0] == "hé" && w[1] == "", .None => false }
+                    f_0 == "error\0🦀" && words_ok && f_2
+                },
+                _ => false,
+            }
+            uniffi_gamma.UniffiError { .. } => false
+        }
+        assert(payload)
+    }
+}

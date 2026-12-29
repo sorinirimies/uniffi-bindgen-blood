@@ -1,0 +1,6 @@
+// Upstream async-std future performs a timed wake before returning an owned string.
+test "async timer returns owned Unicode string" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync } {
+        assert(f_say_after(1u64, "nul\0café 🦀")? == "Hello, nul\0café 🦀!")
+    }
+}

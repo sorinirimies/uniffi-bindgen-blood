@@ -42,6 +42,25 @@ jobs:
       - name: Linked Blood fixture (Linux x86-64)
         run: nu scripts/ci/blood_ci.nu
 
+  # The C scalar bridge has its own arm64 gate; this does not widen the
+  # legacy ABI, async, or full fixture support matrix.
+  scalar-bridge-arm64:
+    name: scalar bridge (Linux arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: "0.116.1"
+      - name: Install system packages
+        run: nu scripts/ci/apt.nu
+      - name: Install Blood fixture dependencies
+        run: nu scripts/ci/blood_deps.nu --scalar-arm
+      - name: Linked scalar bridge fixture (Linux arm64)
+        run: nu scripts/ci/blood_ci.nu --scalar-only
+
   # The binary ships for all three systems: paths, line endings and process
   # handling differ there.
   test:

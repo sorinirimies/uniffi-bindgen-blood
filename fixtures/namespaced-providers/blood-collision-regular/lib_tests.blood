@@ -1,0 +1,5 @@
+test "first regular provider remains reachable" {
+    provide { left_provider.UniffiFfi } {
+        assert(left_provider.f_value(1u32)? == 11u32)
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "gamma"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+unsupported = []
+unsupported-error = []
+unsupported-enum = []
+unsupported-payload-cycle = []
+unsupported-error-field = []
+error-only = []
+
+[dependencies]
+uniffi = "0.33"
+alpha = { path = "../alpha" }

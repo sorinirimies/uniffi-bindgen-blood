@@ -1,0 +1,5 @@
+fn double_close_transfer() needs { UniffiFfi } fails { UniffiError } {
+    let transfer = f_make_transfer(0, false)?
+    close_Transfer(move transfer)?
+    close_Transfer(move transfer)?
+}

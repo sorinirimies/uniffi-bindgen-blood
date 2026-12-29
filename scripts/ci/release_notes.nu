@@ -24,8 +24,11 @@ export def install_block [crates: list<string>, bins: table, publish: list<strin
 }
 
 # `cargo install` lines for the published crates that ship a binary.
-export def install_lines []: nothing -> list<string> {
-    install_block (bin_crates) $BINS $PUBLISH
+export def install_lines [version?: string]: nothing -> list<string> {
+    let lines = (install_block (bin_crates) $BINS $PUBLISH)
+    if $version != null and ($version | str contains '-') {
+        $lines | each {|line| if ($line | str starts-with 'cargo install ') { $"($line) --version ($version)" } else { $line } }
+    } else { $lines }
 }
 
 # The notes text for `version` with the changelog section `changes`.
@@ -33,11 +36,11 @@ export def notes [version: string, changes: string]: nothing -> string {
     [
         $"# UniFFI Bindgen Blood ($version)"
         ""
-        "Download the archive for your platform below \(binary at the archive root\),"
+        (if ($version | str contains '-') { "The alpha archive is a Linux x86-64 generator binary; linked Blood bindings are verified on Linux x86-64 only." } else { "Download the archive for your platform below \(binary at the archive root\)," })
         "or install from crates.io:"
         ""
         "```sh"
-        ...(install_lines)
+        ...(install_lines $version)
         "```"
         ""
         "## Changes"

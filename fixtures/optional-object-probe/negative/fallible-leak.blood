@@ -1,0 +1,9 @@
+pub struct ProbeError {}
+
+pub fn may_fail() fails { ProbeError } { fail ProbeError {} }
+
+pub fn leaks_on_failure() needs { OptionalProbe } fails { ProbeError } {
+    let value: Option<Counter> = .Some(new_counter(7))
+    may_fail()?
+    close_optional(move value)
+}

@@ -1,0 +1,58 @@
+test "sets round trip" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let values = Map.new<u32, bool>()
+        values.insert(0u32, false); values.insert(4294967295u32, true)
+        let result = f_echo_numbers(UniffiSet_u32 { values })?
+        assert(result.values.len() == 2)
+        assert(result.values.lookup(0u32) == .Some(true))
+        assert(result.values.lookup(4294967295u32) == .Some(true))
+        let words = Map.new<str, bool>()
+        words.insert("é\0🦀", true); words.insert("", true)
+        let got = f_echo_words(UniffiSet_string { values: words })?
+        assert(got.values.lookup("é\0🦀") == .Some(true))
+        assert(got.values.lookup("") == .Some(true))
+        let field_values = Map.new<str, bool>()
+        field_values.insert("nested", true)
+        let record = f_echo_record(Record_SetRecord { f_values: UniffiSet_string { values: field_values } })?
+        assert(record.f_values.values.lookup("nested") == .Some(true))
+        let node_values = Map.new<u32, bool>(); node_values.insert(9u32, true)
+        let node = Record_SetNode { f_values: UniffiSet_u32 { values: node_values }, f_children: Vec.new<Record_SetNode>() }
+        let node_result = f_echo_node(node)?
+        assert(node_result.f_values.values.lookup(9u32) == .Some(true))
+        let flags = Map.new<bool, bool>()
+        flags.insert(false, true); flags.insert(true, true)
+        assert(f_echo_flags(UniffiSet_bool { values: flags })?.values.len() == 2)
+        let nested = Vec.new<Option<UniffiSet_u32>>()
+        let nested_values = Map.new<u32, bool>()
+        nested_values.insert(0u32, true); nested_values.insert(4294967295u32, true)
+        nested.push(.None); nested.push(.Some(UniffiSet_u32 { values: nested_values }))
+        let output = f_echo_nested(nested)?
+        assert(output.len() == 2)
+        let .Some(element) = output.view_of()[1] else { assert(false); return }
+        assert(element.values.len() == 2)
+    let duplicate = Vec.new<u8>()
+    duplicate.push(0u8); duplicate.push(0u8); duplicate.push(0u8); duplicate.push(2u8)
+    duplicate.push(0u8); duplicate.push(0u8); duplicate.push(0u8); duplicate.push(7u8)
+    duplicate.push(0u8); duplicate.push(0u8); duplicate.push(0u8); duplicate.push(7u8)
+    let decoded = decode_set_u32(duplicate)?
+    assert(decoded.values.len() == 1)
+    assert(decoded.values.lookup(7u32) == .Some(true))
+    let negative = Vec.new<u8>()
+    negative.push(255u8); negative.push(255u8); negative.push(255u8); negative.push(255u8)
+    assert((try decode_set_u32(negative)).is_err())
+    let truncated = Vec.new<u8>()
+    truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+    assert((try decode_set_u32(truncated)).is_err())
+    let trailing = Vec.new<u8>()
+    trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(1u8)
+    assert((try decode_set_u32(trailing)).is_err())
+    let invalid = Vec.new<u8>()
+    invalid.push(0u8); invalid.push(0u8); invalid.push(0u8); invalid.push(1u8)
+    invalid.push(0u8); invalid.push(0u8); invalid.push(0u8); invalid.push(1u8); invalid.push(255u8)
+    assert((try decode_set_string(invalid)).is_err())
+    let invalid_bool = Vec.new<u8>()
+    invalid_bool.push(0u8); invalid_bool.push(0u8); invalid_bool.push(0u8); invalid_bool.push(1u8); invalid_bool.push(2u8)
+    assert((try decode_set_bool(invalid_bool)).is_err())
+    }
+
+}

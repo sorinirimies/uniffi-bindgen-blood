@@ -1,0 +1,15 @@
+test "custom scalar lifts and lowers through real Rust" {
+    provide { UniffiFfi } {
+        assert(f_double(7, true)? == 14)
+        assert(f_double(7, false)? == 7)
+        assert(f_make(9)? == 9)
+        assert(f_signed(-9223372036854775807)? == -9223372036854775807)
+        assert(f_make_signed(-1234)? == -1234)
+        assert(f_fraction(1.25)? == 1.25)
+        assert(f_make_fraction(-3.5)? == -3.5)
+        let result = try f_double(0, true)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+        assert(f_double(3, false)? == 3)
+    }
+}

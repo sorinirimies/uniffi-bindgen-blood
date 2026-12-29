@@ -1,14 +1,25 @@
 /* UniFFI 0.33: one continuation per poll. Never invoke Blood on a Rust thread. */
+#if defined(UNIFFI_BLOOD_ASYNC_TIMEOUTS)
+#if !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#elif _POSIX_C_SOURCE < 200112L
+#error "timed waiter requires _POSIX_C_SOURCE >= 200112L"
+#endif
+#endif
 #if !defined(__linux__)
 #error "Blood async waiter is currently supported only on Linux"
 #endif
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <time.h>
 
 typedef void (*uniffi_blood_continuation)(uint64_t, int8_t);
 typedef void (*uniffi_blood_poll)(uint64_t, uniffi_blood_continuation, uint64_t);
+typedef void (*uniffi_blood_cancel)(uint64_t);
 
 struct uniffi_blood_waiter {
     pthread_mutex_t mutex;
@@ -61,5 +72,86 @@ static int8_t uniffi_blood_wait(uint64_t future, uniffi_blood_poll poll) {
     pthread_cond_destroy(&waiter.ready);
     pthread_mutex_destroy(&waiter.mutex);
     pthread_setcancelstate(previous_cancel_state, 0);
+#ifdef UNIFFI_BLOOD_ASYNC_DETAILED
+    /* Setup failures return -1 before poll; invalid callbacks return -2 after
+       poll, so the owner can cancel and complete before freeing. */
+    return result == 0 ? 0 : -2;
+#else
     return result == 0 ? 0 : -1;
+#endif
 }
+
+#ifdef UNIFFI_BLOOD_ASYNC_TIMEOUTS
+/* 0 = ready, 1 = deadline expired, -1 = setup failure before polling,
+   -2 = continuation/wait failure after polling and cancellation. A caller
+   receiving 1 MUST complete and discard the result before freeing the future:
+   it may already have been lowered when the deadline won. Milliseconds start
+   here, after the future constructor; they cannot preempt synchronous poll,
+   cancellation, future drop, or the final callback handoff. */
+static int8_t uniffi_blood_wait_timed(uint64_t future, uniffi_blood_poll poll,
+                                      uniffi_blood_cancel cancel, uint32_t millis) {
+    int previous_cancel_state;
+    if (pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &previous_cancel_state) != 0) return -1;
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
+        pthread_setcancelstate(previous_cancel_state, 0);
+        return -1;
+    }
+    deadline.tv_sec += millis / 1000;
+    deadline.tv_nsec += (long)(millis % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000L; }
+    struct uniffi_blood_waiter waiter;
+    pthread_condattr_t attr;
+    if (pthread_mutex_init(&waiter.mutex, 0) != 0) {
+        pthread_setcancelstate(previous_cancel_state, 0); return -1;
+    }
+    if (pthread_condattr_init(&attr) != 0) {
+        pthread_mutex_destroy(&waiter.mutex); pthread_setcancelstate(previous_cancel_state, 0); return -1;
+    }
+    if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) != 0 ||
+        pthread_cond_init(&waiter.ready, &attr) != 0) {
+        pthread_condattr_destroy(&attr); pthread_mutex_destroy(&waiter.mutex);
+        pthread_setcancelstate(previous_cancel_state, 0); return -1;
+    }
+    pthread_condattr_destroy(&attr);
+    atomic_init(&waiter.callback_done, 0);
+    int8_t result = -1;
+    for (;;) {
+        waiter.notified = 0;
+        atomic_store_explicit(&waiter.callback_done, 0, memory_order_relaxed);
+        poll(future, uniffi_blood_wake, (uint64_t)(uintptr_t)&waiter);
+        if (pthread_mutex_lock(&waiter.mutex) != 0) abort();
+        int rc = 0;
+        while (!waiter.notified && rc == 0)
+            rc = pthread_cond_timedwait(&waiter.ready, &waiter.mutex, &deadline);
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) abort();
+        int expired = rc == ETIMEDOUT || now.tv_sec > deadline.tv_sec ||
+            (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec);
+        if (pthread_mutex_unlock(&waiter.mutex) != 0) abort();
+        /* Even a callback racing with cancellation may still touch the stack. */
+        if (expired || (rc != 0 && rc != ETIMEDOUT)) cancel(future);
+        if (pthread_mutex_lock(&waiter.mutex) != 0) abort();
+        while (!waiter.notified)
+            if (pthread_cond_wait(&waiter.ready, &waiter.mutex) != 0) abort();
+        int8_t code = waiter.result;
+        if (pthread_mutex_unlock(&waiter.mutex) != 0) abort();
+        while (!atomic_load_explicit(&waiter.callback_done, memory_order_acquire)) sched_yield();
+        if (expired) { result = 1; break; }
+        if (rc != 0 && rc != ETIMEDOUT) { result = -2; break; }
+        if (code == 0) { result = 0; break; }
+        if (code != 1) { cancel(future); result = -2; break; }
+        /* The callback may have crossed the deadline while finishing its
+           final handoff; do not start a new poll after that deadline. */
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) abort();
+        if (now.tv_sec > deadline.tv_sec ||
+            (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
+            cancel(future); result = 1; break;
+        }
+    }
+    pthread_cond_destroy(&waiter.ready);
+    pthread_mutex_destroy(&waiter.mutex);
+    pthread_setcancelstate(previous_cancel_state, 0);
+    return result;
+}
+#endif

@@ -56,14 +56,15 @@ export def instrument_bindings [source: string] {
     let free = '"ffi_demo_rustbuffer_free"'
     let failure = '"uniffi_demo_fn_func_flat_failure"'
     let rich_failure = '"uniffi_demo_fn_func_rich_failure"'
+    let deep = '"uniffi_demo_fn_func_echo_deep"'
     let clone = '"uniffi_demo_fn_clone_counter"'
     let object_free = '"uniffi_demo_fn_free_counter"'
     let future_complete = '"ffi_demo_rust_future_complete_u32"'
     let future_free = '"ffi_demo_rust_future_free_u32"'
-    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) or not ($source | str contains $clone) or not ($source | str contains $object_free) or not ($source | str contains $future_complete) or not ($source | str contains $future_free) {
+    if not ($source | str contains $alloc) or not ($source | str contains $free) or not ($source | str contains $failure) or not ($source | str contains $rich_failure) or not ($source | str contains $deep) or not ($source | str contains $clone) or not ($source | str contains $object_free) or not ($source | str contains $future_complete) or not ($source | str contains $future_free) {
         error make {msg: "fixture bindings missing expected RustBuffer or failure exports"}
     }
-    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"' | str replace --all $clone '"uniffi_test_object_clone"' | str replace --all $object_free '"uniffi_test_object_free"' | str replace --all $future_complete '"uniffi_test_future_complete"' | str replace --all $future_free '"uniffi_test_future_free"'
+    $source | str replace --all $alloc '"uniffi_test_alloc"' | str replace --all $free '"uniffi_test_free"' | str replace --all $failure '"uniffi_test_flat_failure"' | str replace --all $rich_failure '"uniffi_test_rich_failure"' | str replace --all $deep '"uniffi_test_echo_deep"' | str replace --all $clone '"uniffi_test_object_clone"' | str replace --all $object_free '"uniffi_test_object_free"' | str replace --all $future_complete '"uniffi_test_future_complete"' | str replace --all $future_free '"uniffi_test_future_free"'
 }
 
 export def run_ownership_probe [root: path, workspace: path] {

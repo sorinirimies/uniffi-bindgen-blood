@@ -1,0 +1,357 @@
+pub extern service TimeoutTest {
+    fn reset() = "timeout_test_reset"
+    fn invalid() = "timeout_test_invalid"
+    fn invalid_after_ready() = "timeout_test_invalid_after_ready"
+    fn corrupt() = "timeout_test_corrupt"
+    fn polls() -> u64 = "timeout_test_polls"
+    fn cancels() -> u64 = "timeout_test_cancels"
+    fn completes() -> u64 = "timeout_test_completes"
+    fn frees() -> u64 = "timeout_test_frees"
+    fn buffers() -> u64 = "timeout_test_buffers"
+    fn copies() -> u64 = "timeout_test_copies"
+    fn null_object() = "timeout_test_null_object"
+    fn poison_error() = "timeout_test_poison_error"
+    fn object_frees() -> u64 = "timeout_test_object_frees"
+    fn lowered_objects() -> u64 = "timeout_test_lowered_objects"
+}
+
+priv fn close_timed_object_quiet(move value: Object_TimedObject) needs { UniffiFfi } {
+    let _ignored = try close_TimedObject(move value)
+}
+
+test "timed object returns transfer and discard one owner" {
+    provide { UniffiFfi, UniffiBloodAsync, TimeoutTest } {
+        let before = f_object_drop_count()?
+        TimeoutTest.reset()
+        if true {
+            let object = f_object_result_timeout(42u32, 5000u32)?
+            defer close_timed_object_quiet(move object)
+            assert(f_object_value(object)? == 42u32)
+            assert(TimeoutTest.lowered_objects() == 1u64 && TimeoutTest.object_frees() == 0u64)
+            assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        }
+        assert(f_object_drop_count()? == before + 1u32)
+        TimeoutTest.reset()
+        let timed = try {
+            let value = f_object_result_timeout(7u32, 0u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -4 }
+        assert(timed && TimeoutTest.lowered_objects() == 1u64 && TimeoutTest.object_frees() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(f_object_drop_count()? == before + 2u32)
+        TimeoutTest.reset()
+        TimeoutTest.invalid_after_ready()
+        let invalid = try {
+            let value = f_object_result_timeout(8u32, 5000u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -3 }
+        assert(invalid && TimeoutTest.lowered_objects() == 1u64 && TimeoutTest.object_frees() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(f_object_drop_count()? == before + 3u32)
+    }
+}
+
+test "timed object null pending panic and declared errors" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync, TimeoutTest } {
+        let before = f_object_drop_count()?
+        TimeoutTest.reset()
+        TimeoutTest.null_object()
+        let null_ready = try {
+            let value = f_object_result_timeout(1u32, 5000u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -2 }
+        assert(null_ready && TimeoutTest.lowered_objects() == 1u64 && TimeoutTest.object_frees() == 0u64)
+        assert(f_object_drop_count()? == before + 1u32)
+        TimeoutTest.reset()
+        TimeoutTest.null_object()
+        let null_timed = try {
+            let value = f_object_result_timeout(1u32, 0u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -4 }
+        assert(null_timed && TimeoutTest.lowered_objects() == 1u64 && TimeoutTest.object_frees() == 0u64)
+        assert(f_object_drop_count()? == before + 2u32)
+        TimeoutTest.reset()
+        let pending = try {
+            let value = f_object_pending_timeout(1u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -4 }
+        assert(pending && TimeoutTest.object_frees() == 0u64 && TimeoutTest.lowered_objects() == 0u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        TimeoutTest.poison_error()
+        let panic = try {
+            let value = f_object_panic_timeout(0u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -4 }
+        assert(panic && TimeoutTest.object_frees() == 0u64 && TimeoutTest.buffers() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        TimeoutTest.poison_error()
+        let typed = try {
+            let value = f_object_fallible_timeout(true, 0u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -4, Error_FlatFault { .. } => false }
+        assert(typed && TimeoutTest.object_frees() == 0u64 && TimeoutTest.buffers() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        TimeoutTest.invalid_after_ready()
+        TimeoutTest.poison_error()
+        let invalid_error = try {
+            let value = f_object_fallible_timeout(true, 5000u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch { UniffiError { code } => code == -3, Error_FlatFault { .. } => false }
+        assert(invalid_error && TimeoutTest.object_frees() == 0u64 && TimeoutTest.buffers() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        let ready_error = try {
+            let value = f_object_fallible_timeout(true, 5000u32)?
+            close_timed_object_quiet(move value)
+            false
+        } catch {
+            UniffiError { .. } => false
+            Error_FlatFault { value } => match value { .V_Missing { message } => message == "missing 🦀\0value" }
+        }
+        assert(ready_error && TimeoutTest.object_frees() == 0u64 && TimeoutTest.buffers() == 1u64)
+        TimeoutTest.reset()
+        if true {
+            let value = f_object_fallible_timeout(false, 5000u32)?
+            defer close_timed_object_quiet(move value)
+            assert(f_object_value(value)? == 91u32)
+        }
+        assert(TimeoutTest.object_frees() == 1u64 && f_object_drop_count()? == before + 3u32)
+    }
+}
+
+test "timeout immediate and void" {
+    provide { UniffiFfi, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        assert(f_immediate_timeout(5u32, 5000u32)? == 6u32)
+        assert(TimeoutTest.polls() == 1u64 && TimeoutTest.cancels() == 0u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        f_empty_timeout(5000u32)?
+        assert(f_flip_timeout(false, 5000u32)?)
+        assert(!f_flip_timeout(true, 5000u32)?)
+        let void_timed = try { f_empty_timeout(0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(void_timed)
+    }
+}
+
+test "timeout pending always completes cancels and drops" {
+    provide { UniffiFfi, UniffiBloodAsync, TimeoutTest } {
+        let before = f_drop_count()?
+        TimeoutTest.reset()
+        let timed = try { f_never_timeout(5u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(timed)
+        assert(TimeoutTest.polls() == 1u64 && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(f_drop_count()? == before + 1u32)
+    }
+}
+
+test "timeout discards ready scalar and panic buffer" {
+    provide { UniffiFfi, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        let timed = try { f_immediate_timeout(7u32, 0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(timed && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        let panic = try { f_panic_scalar_timeout(0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(panic && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64 && TimeoutTest.buffers() == 1u64)
+        TimeoutTest.reset()
+        let panic_code = try { f_panic_scalar_timeout(5000u32)?; false } catch { UniffiError { code } => code == 2 }
+        assert(panic_code && TimeoutTest.buffers() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+    }
+}
+
+test "invalid continuation cancels completes and frees" {
+    provide { UniffiFfi, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        TimeoutTest.invalid()
+        let failed = try { f_never_timeout(5000u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(failed && TimeoutTest.polls() == 1u64 && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+    }
+}
+
+test "owned timeout returns and discards already lowered values" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        assert(f_immediate_string_timeout(7u32, 5000u32)? == "välue\07")
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 1u64)
+        TimeoutTest.reset()
+        let bytes = f_immediate_bytes_timeout(42u8, 5000u32)?
+        assert(bytes.len() == 3u64 && bytes[0] == 0u8 && bytes[1] == 42u8 && bytes[2] == 255u8)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 1u64)
+        TimeoutTest.reset()
+        let timed = try { f_immediate_string_timeout(7u32, 0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(timed && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        TimeoutTest.reset()
+        let timed_bytes = try { f_immediate_bytes_timeout(1u8, 0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(timed_bytes && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+    }
+}
+
+test "owned timeout failure frees panic and invalid continuation results" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        let pending = try { f_never_string_timeout(1u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(pending && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64 && TimeoutTest.copies() == 0u64)
+        TimeoutTest.reset()
+        let panic = try { f_panic_string_timeout(0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(panic && TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        TimeoutTest.reset()
+        let panic_code = try { f_panic_string_timeout(5000u32)?; false } catch { UniffiError { code } => code == 2 }
+        assert(panic_code && TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        TimeoutTest.reset()
+        TimeoutTest.invalid_after_ready()
+        let invalid = try { f_immediate_string_timeout(8u32, 5000u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(invalid && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+    }
+}
+
+test "timed declared errors preserve local flat and payload types" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        assert(f_flat_result_timeout(false, 5000u32)? == 73u32)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        let flat = try { f_flat_result_timeout(true, 5000u32)?; false } catch {
+            Error_FlatFault { value } => match value { .V_Missing { message } => message == "missing 🦀\0value" }
+            UniffiError { .. } => false
+        }
+        assert(flat && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        assert(f_payload_result_timeout(false, 5000u32)? == "success 🦀\0value")
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 1u64)
+        TimeoutTest.reset()
+        let payload = try { f_payload_result_timeout(true, 5000u32)?; false } catch {
+            Error_PayloadFault { value } => match value {
+                .V_Invalid { f_0: message, f_1: data } => message == "error 🦀\0value" && data.len() == 2u64 && data[0] == 0u8 && data[1] == 255u8
+            }
+            UniffiError { .. } => false
+        }
+        assert(payload && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        let bytes = f_bytes_result_timeout(false, 5000u32)?
+        assert(bytes.len() == 3u64 && bytes[0] == 0u8 && bytes[1] == 7u8 && bytes[2] == 255u8)
+        f_void_result_timeout(false, 5000u32)?
+        let bytes_failure = try { f_bytes_result_timeout(true, 5000u32)?; false } catch {
+            Error_FlatFault { value } => match value { .V_Missing { message } => message == "missing 🦀\0value" }
+            UniffiError { .. } => false
+        }
+        assert(bytes_failure)
+        let void_failure = try { f_void_result_timeout(true, 5000u32)?; false } catch {
+            Error_FlatFault { value } => match value { .V_Missing { message } => message == "missing 🦀\0value" }
+            UniffiError { .. } => false
+        }
+        assert(void_failure)
+        TimeoutTest.reset()
+        let panic = try { f_typed_panic_timeout(5000u32)?; false } catch {
+            Error_FlatFault { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        TimeoutTest.reset()
+        let discarded_panic = try { f_typed_panic_timeout(0u32)?; false } catch {
+            Error_FlatFault { .. } => false
+            UniffiError { code } => code == -4
+        }
+        assert(discarded_panic && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+    }
+}
+
+test "timed declared errors discard lowered status without copying" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        let flat = try { f_flat_result_timeout(true, 0u32)?; false } catch {
+            UniffiError { code } => code == -4
+            Error_FlatFault { .. } => false
+        }
+        assert(flat && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        TimeoutTest.reset()
+        let payload_timeout = try { f_payload_result_timeout(true, 0u32)?; false } catch {
+            UniffiError { code } => code == -4
+            Error_PayloadFault { .. } => false
+        }
+        assert(payload_timeout && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        TimeoutTest.invalid_after_ready()
+        let flat_invalid = try { f_flat_result_timeout(true, 5000u32)?; false } catch {
+            UniffiError { code } => code == -3
+            Error_FlatFault { .. } => false
+        }
+        assert(flat_invalid && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        TimeoutTest.invalid_after_ready()
+        let payload = try { f_payload_result_timeout(true, 5000u32)?; false } catch {
+            UniffiError { code } => code == -3
+            Error_PayloadFault { .. } => false
+        }
+        assert(payload && TimeoutTest.cancels() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        assert(TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+    }
+}
+
+test "timed declared errors reject malformed wire and free once" {
+    provide { UniffiFfi, UniffiBloodCopy, UniffiBloodAsync, TimeoutTest } {
+        TimeoutTest.reset()
+        TimeoutTest.corrupt()
+        let malformed = try { f_payload_result_timeout(true, 5000u32)?; false } catch {
+            UniffiError { code } => code == -2
+            Error_PayloadFault { .. } => false
+        }
+        assert(malformed && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 1u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+        TimeoutTest.reset()
+        TimeoutTest.corrupt()
+        let discarded = try { f_flat_result_timeout(true, 0u32)?; false } catch {
+            UniffiError { code } => code == -4
+            Error_FlatFault { .. } => false
+        }
+        assert(discarded && TimeoutTest.buffers() == 1u64 && TimeoutTest.copies() == 0u64)
+        assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+    }
+}
+
+test "worker wake and cancel races" {
+    provide { UniffiFfi, UniffiBloodAsync, TimeoutTest } {
+        let i = 0u32
+        while i < 200u32 {
+            TimeoutTest.reset()
+            if i % 2u32 == 0u32 {
+                let timed = try { f_worker_timeout(i, 0u32)?; false } catch { UniffiError { code } => code == -4 }
+                assert(timed && TimeoutTest.cancels() == 1u64)
+            } else {
+                assert(f_worker_timeout(i, 5000u32)? == i + 2u32)
+                assert(TimeoutTest.cancels() == 0u64)
+            }
+            assert(TimeoutTest.completes() == 1u64 && TimeoutTest.frees() == 1u64)
+            i = i + 1u32
+        }
+    }
+}

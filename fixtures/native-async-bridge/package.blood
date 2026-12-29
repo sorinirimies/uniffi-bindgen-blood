@@ -1,0 +1,13 @@
+Package {
+    name: "native_async_bridge_test"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_blood_scalar_*", "uniffi_blood_timed_scalar_*", "uniffi_blood_bridge_object_*", "async_bridge_probe_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_scalar_bridge.c", "probe.c"]
+            libs: ["native_async_bridge_fixture", "pthread"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

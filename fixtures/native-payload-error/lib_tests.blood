@@ -1,0 +1,144 @@
+extern service PayloadTest {
+    fn mode(value: u8) = "payload_test_mode"
+    fn frees() -> u64 = "payload_test_frees"
+    fn calls() -> u64 = "payload_test_calls"
+}
+
+test "payload errors retain fields and unit variants" {
+    provide { UniffiScalarBridge, PayloadTest } {
+        assert(f_check(4)? == 5)
+        let before = PayloadTest.frees()
+        let value = try { f_check(0)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Invalid { f_0, f_1, f_2, f_3 } => f_0 == "hello é\0" && f_1.len() == 3 && f_1[0] == 0 && f_1[1] == 255 && f_1[2] == 42 && f_2 == -42 && f_3
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(value)
+        assert(PayloadTest.frees() == before + 1)
+        let empty = try { f_check(1)?; false } catch {
+            Error_Problem { value } => value is .V_Empty
+            UniffiError { .. } => false
+        }
+        assert(empty)
+        let panic = try { f_check(2)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic)
+    }
+}
+
+priv fn valid_nested(values: Vec<Option<str>>, table: Map<str, Vec<u32>>) -> bool {
+    if values.len() != 2u64 || values[0] != .Some("é\0") || !(values[1] is .None) { return false }
+    let .Some(numbers) = table.lookup("alpha") else { return false }
+    numbers.len() == 2u64 && numbers[0] == 4u32 && numbers[1] == 9u32
+}
+
+test "nested payload errors use checked structural codecs" {
+    provide { UniffiScalarBridge, PayloadTest } {
+        let before = PayloadTest.frees()
+        let nested = try { f_check(5)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Nested { f_0, f_1 } => valid_nested(f_0, f_1)
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(nested && PayloadTest.frees() == before + 1u64)
+        for mode in [4u8, 8u8, 9u8, 10u8] {
+            PayloadTest.mode(mode)
+            let frees = PayloadTest.frees()
+            let calls = PayloadTest.calls()
+            let rejected = try { f_check(5)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(rejected && PayloadTest.frees() == frees + 1u64 && PayloadTest.calls() == calls + 1u64)
+        }
+    }
+}
+
+test "malformed and oversized payload errors free once" {
+    provide { UniffiScalarBridge, PayloadTest } {
+        for mode in 1u8..9u8 {
+            PayloadTest.mode(mode)
+            let before = PayloadTest.frees()
+            let calls = PayloadTest.calls()
+            let malformed = try { f_check(0)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(malformed)
+            assert(PayloadTest.frees() == before + 1)
+            assert(PayloadTest.calls() == calls + 1)
+        }
+    }
+}
+
+test "multiple declared error shapes dispatch per callable" {
+    provide { UniffiScalarBridge, PayloadTest } {
+        assert(f_check_flat(9)? == 9u32)
+        let flat = try { f_check_flat(0)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "flat é\0"
+            }
+            UniffiError { .. } => false
+        }
+        assert(flat)
+        let async_flat = try { f_async_flat(0)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "flat é\0"
+            }
+            UniffiError { .. } => false
+        }
+        assert(async_flat)
+        let timed_flat = try { f_async_flat_timeout(0, 10000u32)?; false } catch {
+            Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "flat é\0"
+            }
+            UniffiError { .. } => false
+        }
+        assert(timed_flat)
+        let async_payload = try { f_async_payload(0)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Invalid { f_0, f_1, f_2, f_3 } => f_0 == "hello é\0" && f_1.len() == 3 && f_2 == -42 && f_3
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(async_payload)
+        let timed_payload = try { f_async_payload_timeout(1, 10000u32)?; false } catch {
+            Error_Problem { value } => value is .V_Empty
+            UniffiError { .. } => false
+        }
+        assert(timed_payload)
+        let other = try { f_check_other()?; false } catch {
+            Error_OtherProblem { value } => match value {
+                .V_Values { f_0 } => f_0.len() == 2u64 && f_0[0] == .Some("é\0") && f_0[1] is .None
+            }
+            UniffiError { .. } => false
+        }
+        assert(other)
+        let flat_frees = PayloadTest.frees()
+        let expired_flat = try { f_async_flat_timeout(0, 0u32)?; false } catch {
+            Error_FlatProblem { .. } => false
+            UniffiError { code } => code == -4
+        }
+        assert(expired_flat && PayloadTest.frees() == flat_frees + 1u64)
+        let payload_frees = PayloadTest.frees()
+        let expired_payload = try { f_async_payload_timeout(0, 0u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -4
+        }
+        assert(expired_payload && PayloadTest.frees() == payload_frees + 1u64)
+        PayloadTest.mode(1)
+        let before = PayloadTest.frees()
+        let malformed = try { f_check_flat(0)?; false } catch {
+            Error_FlatProblem { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(malformed && PayloadTest.frees() == before + 1u64)
+    }
+}

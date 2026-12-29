@@ -22,7 +22,7 @@ export const BINS = [[crate bin]; ["uniffi-bindgen-blood" "uniffi-bindgen-blood"
 export const SIZE_BUDGET_KB = {default: 8192}
 
 # Crates published to crates.io, dependencies first.
-export const PUBLISH = []
+export const PUBLISH = [uniffi-bindgen-blood]
 
 # System packages (apt) every Linux job that compiles installs first, e.g. the
 # headers a GUI toolkit links against: ["libxkbcommon-dev"].
@@ -95,9 +95,16 @@ export def bin_crates [target?: string]: nothing -> list<string> {
 }
 
 # `matrix=<json>` for $GITHUB_OUTPUT.
-def "main matrix" [] {
+def "main matrix" [--alpha] {
     let m = if $WINDOWS { release_matrix $LINUX } else { release_matrix $LINUX --no-windows }
-    print $"matrix=({include: $m} | to json --raw)"
+    let selected = if $alpha { $m | where target == "x86_64-unknown-linux-musl" } else { $m }
+    if ($selected | is-empty) { error make {msg: "release matrix is empty"} }
+    print $"matrix=({include: $selected} | to json --raw)"
+}
+
+# Explicitly distinguish an intentionally unpublished project from a publish job.
+def "main publish-enabled" [] {
+    print $"publish_enabled=(($PUBLISH | length) > 0)"
 }
 
 # `auto_release=true|false` for $GITHUB_OUTPUT.

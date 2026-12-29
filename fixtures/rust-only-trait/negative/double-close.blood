@@ -1,0 +1,5 @@
+fn double_close() needs { UniffiFfi } fails { UniffiError } {
+    let value = f_make(1)?
+    close_Counter(move value)?
+    close_Counter(move value)?
+}

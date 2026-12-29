@@ -1,0 +1,1137 @@
+pub extern service AsyncBridgeProbe {
+    fn reset() = "async_bridge_probe_reset"
+    fn input_mode(mode: u64) = "async_bridge_probe_input_mode"
+    fn input_allocs() -> u64 = "async_bridge_probe_input_allocs"
+    fn input_frees() -> u64 = "async_bridge_probe_input_frees"
+    fn input_calls() -> u64 = "async_bridge_probe_input_calls"
+    fn raw_input_bool() -> u64 = "async_bridge_probe_raw_input_bool"
+    fn raw_nested_bool() -> u64 = "async_bridge_probe_raw_nested_bool"
+    fn raw_bytes_bool() -> u64 = "async_bridge_probe_raw_bytes_bool"
+    fn raw_bad_utf8() -> u64 = "async_bridge_probe_raw_bad_utf8"
+    fn input_starts() -> u64 = "async_bridge_probe_input_starts"
+    fn invalid() = "async_bridge_probe_invalid"
+    fn setup_fail() = "async_bridge_probe_setup_fail"
+    fn bad_contract() = "async_bridge_probe_bad_contract"
+    fn bad_checksum() = "async_bridge_probe_bad_checksum"
+    fn calls() -> u64 = "async_bridge_probe_calls"
+    fn polls() -> u64 = "async_bridge_probe_polls"
+    fn cancels() -> u64 = "async_bridge_probe_cancels"
+    fn completes() -> u64 = "async_bridge_probe_completes"
+    fn frees() -> u64 = "async_bridge_probe_frees"
+    fn buffers() -> u64 = "async_bridge_probe_buffers"
+    fn copies() -> u64 = "async_bridge_probe_copies"
+    fn corrupt(mode: u64) = "async_bridge_probe_corrupt"
+    fn null_object() = "async_bridge_probe_null_object"
+    fn poison_object_error() = "async_bridge_probe_poison_object_error"
+    fn object_frees() -> u64 = "async_bridge_probe_object_frees"
+    fn lowered_objects() -> u64 = "async_bridge_probe_lowered_objects"
+    fn object_clones() -> u64 = "async_bridge_probe_object_clones"
+    fn object_starts() -> u64 = "async_bridge_probe_object_starts"
+    fn raw_bad_bool() -> u64 = "async_bridge_probe_raw_bad_bool"
+    fn raw_method_bad_bool() -> u64 = "async_bridge_probe_raw_method_bad_bool"
+    fn raw_checked_bool(asynchronous: u64) -> u64 = "async_bridge_probe_raw_checked_bool"
+    fn clone_failure(mode: u64) = "async_bridge_probe_clone_failure"
+    fn bad_object_checksum() = "async_bridge_probe_bad_object_checksum"
+}
+
+priv fn close_object_quiet(move value: Object_AsyncObject) needs { UniffiScalarBridge } {
+    let _ignored = try close_AsyncObject(move value)
+}
+
+test "async ordinary enum codecs and discarded values" {
+    provide { AsyncBridgeProbe, UniffiScalarBridge } {
+        AsyncBridgeProbe.reset()
+        assert(f_echo_message(Enum_AsyncMessage.V_Empty)? is .V_Empty)
+        let msg = Enum_AsyncMessage.V_Text { f_0: "é\0🦀", f_1: true }
+        let received = f_echo_message_timeout(msg, 5000u32)?
+        let .V_Text { f_0: text, f_1: flag } = received else { assert(false); return }
+        assert(text == "é\0🦀" && flag)
+        let values = Vec.new<Option<u32>>()
+        values.push(.None); values.push(.Some(42u32))
+        let result = f_echo_message(Enum_AsyncMessage.V_Values { f_0: values })?
+        let .V_Values { f_0: got } = result else { assert(false); return }
+        assert(got.len() == 2 && got[0] is .None && got[1] == .Some(42u32))
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(2u64)
+        let malformed = try f_echo_message(msg)
+        let .Err(malformed_error) = malformed else { assert(false); return }
+        assert(malformed_error.code == -2 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let discarded = try f_echo_message(msg)
+        let .Err(error) = discarded else { assert(false); return }
+        assert(error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        let expired = try f_echo_message_timeout(msg, 0u32)
+        let .Err(error) = expired else { assert(false); return }
+        assert(error.code == -4 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}
+
+test "async time values use checked codecs and release discarded buffers" {
+    provide { AsyncBridgeProbe, UniffiScalarBridge } {
+        AsyncBridgeProbe.reset()
+        let duration = UniffiDuration { seconds: 123u64, nanoseconds: 999999999u32 }
+        let timestamp = UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }
+        let d = f_echo_duration_timeout(duration, 5000u32)?
+        let t = f_echo_timestamp(timestamp)?
+        assert(d.seconds == 123u64 && d.nanoseconds == 999999999u32)
+        assert(t.seconds == -2i64 && t.nanoseconds == 500000000u32)
+        let nested = Vec.new<Option<UniffiDuration>>()
+        nested.push(.None); nested.push(.Some(UniffiDuration { seconds: 123u64, nanoseconds: 999999999u32 }))
+        let value = Record_TimeValues { f_duration: duration, f_timestamp: timestamp, f_nested: nested }
+        let got = f_echo_times_timeout(value, 5000u32)?
+        assert(got.f_timestamp.seconds == -2i64 && got.f_nested.len() == 2)
+        let before = AsyncBridgeProbe.input_calls()
+        let invalid = try f_echo_duration(UniffiDuration { seconds: 0u64, nanoseconds: 1000000000u32 })
+        let .Err(invalid_error) = invalid else { assert(false); return }
+        assert(invalid_error.code == -2)
+        let ambiguous = try f_echo_timestamp(UniffiTimestamp { seconds: -1i64, nanoseconds: 500000000u32 })
+        let .Err(ambiguous_error) = ambiguous else { assert(false); return }
+        assert(ambiguous_error.code == -2 && AsyncBridgeProbe.input_calls() == before)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(2u64)
+        let malformed = try f_echo_times(value)
+        let .Err(malformed_error) = malformed else { assert(false); return }
+        assert(malformed_error.code == -2 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let discarded = try f_echo_timestamp(UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 })
+        let .Err(discarded_error) = discarded else { assert(false); return }
+        assert(discarded_error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        let expired = try f_echo_duration_timeout(UniffiDuration { seconds: 1u64, nanoseconds: 2u32 }, 0u32)
+        let .Err(expired_error) = expired else { assert(false); return }
+        assert(expired_error.code == -4 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}
+
+test "async owned inputs stage once and clean up on all exits" {
+    provide { AsyncBridgeProbe, UniffiScalarBridge } {
+        AsyncBridgeProbe.reset()
+        let before = AsyncBridgeProbe.input_frees()
+        let calls = AsyncBridgeProbe.input_calls()
+        assert(f_input_string(true, "hé\0世界", 0u32)? == "got:hé\0世界")
+        assert(AsyncBridgeProbe.input_frees() == before + 1u64)
+        assert(AsyncBridgeProbe.input_calls() == calls + 1u64 && AsyncBridgeProbe.input_starts() == 1u64)
+        let data = Vec.new<u8>(); data.push(0u8); data.push(255u8); data.push(128u8)
+        assert(f_input_bytes(data, true, 0u32)? == 383u32)
+        assert(AsyncBridgeProbe.input_frees() == before + 2u64)
+        let echoed = f_input_bytes_echo_timeout(data, true, 5000u32)?
+        assert(echoed.len() == 3 && echoed[0] == 0 && echoed[1] == 255 && echoed[2] == 128)
+        assert(AsyncBridgeProbe.input_frees() == before + 3u64)
+        let expired = try f_input_string_timeout(true, "timeout", 2u32, 1u32)
+        let .Err(timeout_error) = expired else { assert(false); return }
+        assert(timeout_error.code == -4)
+        assert(AsyncBridgeProbe.input_frees() == before + 4u64)
+        let failed_panic = try f_input_bytes(data, true, 1u32)
+        let .Err(panic_error) = failed_panic else { assert(false); return }
+        assert(panic_error.code == 2 && AsyncBridgeProbe.input_frees() == before + 5u64)
+        AsyncBridgeProbe.setup_fail()
+        let failed_setup = try f_input_string(true, "setup", 0u32)
+        let .Err(setup_error) = failed_setup else { assert(false); return }
+        assert(setup_error.code == -3 && AsyncBridgeProbe.input_frees() == before + 6u64)
+        AsyncBridgeProbe.reset()
+        let prior = AsyncBridgeProbe.input_frees()
+        let started = AsyncBridgeProbe.input_calls()
+        assert(AsyncBridgeProbe.raw_input_bool() == 254u64)
+        assert(AsyncBridgeProbe.raw_bytes_bool() == 254u64)
+        assert(AsyncBridgeProbe.raw_bad_utf8() == 254u64)
+        assert(AsyncBridgeProbe.input_allocs() == 0u64 && AsyncBridgeProbe.input_calls() == started && AsyncBridgeProbe.input_starts() == 0u64)
+        AsyncBridgeProbe.input_mode(2u64)
+        let malformed = try f_input_string(true, "broken", 0u32)
+        let .Err(malformed_error) = malformed else { assert(false); return }
+        assert(malformed_error.code == -2 && AsyncBridgeProbe.input_frees() == prior + 1u64)
+        assert(AsyncBridgeProbe.input_calls() == started && AsyncBridgeProbe.input_starts() == 0u64)
+        AsyncBridgeProbe.input_mode(3u64)
+        let malformed_bytes = try f_input_bytes(data, true, 0u32)
+        let .Err(bytes_error) = malformed_bytes else { assert(false); return }
+        assert(bytes_error.code == -2 && AsyncBridgeProbe.input_frees() == prior + 2u64)
+        assert(AsyncBridgeProbe.input_calls() == started)
+        AsyncBridgeProbe.input_mode(1u64)
+        let allocation_error = try f_input_string(true, "failure", 0u32)
+        let .Err(alloc_error) = allocation_error else { assert(false); return }
+        assert(alloc_error.code == 2 && AsyncBridgeProbe.input_calls() == started && AsyncBridgeProbe.input_starts() == 0u64)
+        AsyncBridgeProbe.reset()
+        let invalid_before = AsyncBridgeProbe.input_frees()
+        AsyncBridgeProbe.invalid()
+        let invalid = try f_input_string(true, "invalid", 0u32)
+        let .Err(invalid_error) = invalid else { assert(false); return }
+        assert(invalid_error.code == -3 && AsyncBridgeProbe.input_frees() == invalid_before + 1u64)
+        assert(AsyncBridgeProbe.input_starts() == 1u64)
+        AsyncBridgeProbe.reset()
+        let worker_before = AsyncBridgeProbe.input_frees()
+        assert(f_input_string(true, "worker é", 3u32)? == "got:worker é")
+        assert(AsyncBridgeProbe.input_frees() == worker_before + 1u64)
+        assert(f_input_string(true, "", 0u32)? == "got:")
+        let empty = Vec.new<u8>()
+        let empty_before = AsyncBridgeProbe.input_frees()
+        assert(f_input_bytes(empty, true, 0u32)? == 0u32)
+        assert(AsyncBridgeProbe.input_frees() == empty_before + 1u64)
+    }
+}
+
+priv fn nested_input() -> Record_Nested {
+    let named = Map.new<str, Record_Leaf>()
+    named.insert("key\0", Record_Leaf { f_label: "map é", f_flag: false })
+    let entries = Vec.new<Option<u32>>()
+    entries.push(.None); entries.push(.Some(42u32))
+    Record_Nested { f_child: .Some(Record_Leaf { f_label: "é\0🦀", f_flag: true }), f_entries: entries, f_named: named }
+}
+
+test "async structured inputs stage once and clean up on all exits" {
+    provide { AsyncBridgeProbe, UniffiScalarBridge } {
+        AsyncBridgeProbe.reset()
+        let before = AsyncBridgeProbe.input_frees()
+        let value = f_input_nested(true, nested_input(), 3u32)?
+        let .Some(child) = value.f_child else { assert(false); return }
+        assert(child.f_label == "é\0🦀" && child.f_flag)
+        assert(value.f_entries.len() == 2 && value.f_entries[1] == .Some(42u32))
+        let .Some(mapped) = value.f_named.lookup("key\0") else { assert(false); return }
+        assert(mapped.f_label == "map é" && !mapped.f_flag)
+        assert(AsyncBridgeProbe.input_frees() == before + 1u64 && AsyncBridgeProbe.input_starts() == 1u64)
+
+        let timed = f_input_nested_timeout(true, nested_input(), 0u32, 5000u32)?
+        assert(timed.f_entries[1] == .Some(42u32))
+        assert(AsyncBridgeProbe.input_frees() == before + 2u64)
+        let words = Vec.new<str>(); words.push("hé\0")
+        assert(f_input_optional(.Some(words))? == 1u32)
+        assert(f_input_optional_timeout(.None, 5000u32)? == 0u32)
+        let map = Map.new<str, Option<u32>>()
+        map.insert("value", .Some(9u32)); map.insert("empty", .None)
+        assert(f_input_map_timeout(map, 5000u32)? == 9u32)
+
+        AsyncBridgeProbe.reset()
+        let prior = AsyncBridgeProbe.input_frees()
+        assert(AsyncBridgeProbe.raw_nested_bool() == 254u64)
+        assert(AsyncBridgeProbe.input_allocs() == 0u64 && AsyncBridgeProbe.input_starts() == 0u64)
+        for mode in 2u64..4u64 {
+            AsyncBridgeProbe.input_mode(mode)
+            let malformed = try f_input_nested(true, nested_input(), 0u32)
+            let .Err(error) = malformed else { assert(false); return }
+            assert(error.code == -2 && AsyncBridgeProbe.input_frees() == prior + mode - 1u64)
+            assert(AsyncBridgeProbe.input_starts() == 0u64)
+        }
+        AsyncBridgeProbe.input_mode(1u64)
+        let allocation = try f_input_nested(true, nested_input(), 0u32)
+        let .Err(allocation_error) = allocation else { assert(false); return }
+        assert(allocation_error.code == 2 && AsyncBridgeProbe.input_starts() == 0u64)
+        AsyncBridgeProbe.setup_fail()
+        let setup = try f_input_nested(true, nested_input(), 0u32)
+        let .Err(setup_error) = setup else { assert(false); return }
+        assert(setup_error.code == -3 && AsyncBridgeProbe.input_frees() == prior + 3u64)
+        AsyncBridgeProbe.reset()
+        let after_setup = AsyncBridgeProbe.input_frees()
+        let expired = try f_input_nested_timeout(true, nested_input(), 2u32, 1u32)
+        let .Err(timeout_error) = expired else { assert(false); return }
+        assert(timeout_error.code == -4 && AsyncBridgeProbe.input_frees() == after_setup + 1u64)
+        let panic = try f_input_nested(true, nested_input(), 1u32)
+        let .Err(panic_error) = panic else { assert(false); return }
+        assert(panic_error.code == 2 && AsyncBridgeProbe.input_frees() == after_setup + 2u64)
+        AsyncBridgeProbe.invalid()
+        let invalid = try f_input_nested(true, nested_input(), 0u32)
+        let .Err(invalid_error) = invalid else { assert(false); return }
+        assert(invalid_error.code == -3 && AsyncBridgeProbe.input_frees() == after_setup + 3u64)
+    }
+}
+
+test "async structured results are checked and discarded without leaking" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        let result = f_structured(true)?
+        let .Some(child) = result.f_child else { assert(false); return }
+        assert(child.f_label == "nested é\0" && child.f_flag)
+        assert(result.f_entries.len() == 2 && result.f_entries[0] is .None)
+        assert(result.f_entries[1] == .Some(42u32))
+        let .Some(mapped) = result.f_named.lookup("key\0") else { assert(false); return }
+        assert(mapped.f_label == "map é" && !mapped.f_flag)
+        assert(AsyncBridgeProbe.polls() >= 2u64 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+
+        AsyncBridgeProbe.reset()
+        assert(f_structured_ready_timeout(false, 5000u32)?.f_child is .None)
+        assert(AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+        assert(f_optional_words(false)? is .None)
+        let .Some(words) = f_optional_words_timeout(true, 5000u32)? else { assert(false); return }
+        assert(words.len() == 1 && words[0] == "é\0🦀")
+        let map = f_mapped_values_timeout(5000u32)?
+        let .Some(.Some(item)) = map.lookup("some") else { assert(false); return }
+        assert(item.f_label == "leaf" && item.f_flag)
+        let .Some(.None) = map.lookup("none") else { assert(false); return }
+
+        AsyncBridgeProbe.reset()
+        let oversized = try f_structured_oversized()
+        let .Err(oversized_error) = oversized else { assert(false); return }
+        assert(oversized_error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        let panic = try f_structured_panic()
+        let .Err(panic_error) = panic else { assert(false); return }
+        assert(panic_error.code == 2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(3u64)
+        AsyncBridgeProbe.invalid()
+        let invalid_panic = try f_structured_panic()
+        let .Err(invalid_panic_error) = invalid_panic else { assert(false); return }
+        assert(invalid_panic_error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+
+        for mode in 1u64..3u64 {
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(mode)
+            let malformed = try f_structured_ready(true)
+            let .Err(error) = malformed else { assert(false); return }
+            assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        }
+        for mode in 0u32..2u32 {
+            AsyncBridgeProbe.reset()
+            if mode == 1 { AsyncBridgeProbe.invalid() }
+            let discarded = try f_structured_ready_timeout(true, if mode == 0 { 0u32 } else { 5000u32 })
+            let .Err(error) = discarded else { assert(false); return }
+            assert(error.code == if mode == 0 { -4 } else { -3 })
+            assert(AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        }
+    }
+}
+
+test "typed sync and async methods preserve receiver and ownership" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        if true {
+            let object = f_object_result(0u32)?
+            defer close_object_quiet(move object)
+            AsyncBridgeProbe.reset()
+            assert(f_AsyncObject_checked_sync(object, 4u32)? == 5u32)
+            assert(!f_AsyncObject_checked_bool(object, true)?)
+            assert(!f_AsyncObject_checked_bool_async(object, true)?)
+            f_AsyncObject_checked_void(object, true)?
+            f_AsyncObject_checked_void_async_timeout(object, true, 5000u32)?
+            let void_error = try { f_AsyncObject_checked_void_async(object, false)?; false } catch {
+                Error_Problem { value } => value is .V_Empty
+                UniffiError { .. } => false
+            }
+            assert(void_error)
+            AsyncBridgeProbe.reset()
+            assert(AsyncBridgeProbe.raw_checked_bool(0u64) == 254u64)
+            assert(AsyncBridgeProbe.raw_checked_bool(1u64) == 254u64)
+            assert(AsyncBridgeProbe.object_clones() == 0u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.bad_contract()
+            let bad_contract = try { f_AsyncObject_checked_sync(object, 4u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -1
+            }
+            assert(bad_contract && AsyncBridgeProbe.object_clones() == 0u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.clone_failure(1u64)
+            let bad_clone = try { f_AsyncObject_checked_method(object, 4u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == 9
+            }
+            assert(bad_clone && AsyncBridgeProbe.object_clones() == 1u64 && AsyncBridgeProbe.polls() == 0u64)
+            AsyncBridgeProbe.reset()
+            let sync_error = try { f_AsyncObject_checked_sync(object, 0u32)?; false } catch {
+                Error_Problem { value } => match value {
+                    .V_Bad { f_0, f_1, f_2 } => f_0 == "bad é\0" && f_1.len() == 2 && f_1[1] == 255 && f_2
+                    _ => false
+                }
+                UniffiError { .. } => false
+            }
+            assert(sync_error && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+            assert(f_object_refs(object)? == 2u32)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(4u64)
+            let malformed_sync = try { f_AsyncObject_checked_sync(object, 0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(malformed_sync && AsyncBridgeProbe.buffers() == 1u64)
+            AsyncBridgeProbe.reset()
+            assert(f_AsyncObject_checked_method(object, 4u32)? == 5u32)
+            let async_error = try { f_AsyncObject_checked_method_timeout(object, 1u32, 5000u32)?; false } catch {
+                Error_Problem { value } => value is .V_Empty
+                UniffiError { .. } => false
+            }
+            assert(async_error && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(5u64)
+            let malformed_async = try { f_AsyncObject_checked_method(object, 0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(malformed_async && AsyncBridgeProbe.buffers() == 1u64)
+            AsyncBridgeProbe.reset()
+            let expired = try { f_AsyncObject_checked_method_timeout(object, 0u32, 0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -4
+            }
+            assert(expired && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.invalid()
+            let invalid = try { f_AsyncObject_checked_method(object, 0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -3
+            }
+            assert(invalid && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            AsyncBridgeProbe.reset()
+            let panic = try { f_AsyncObject_checked_method(object, 2u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == 2
+            }
+            assert(panic && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(f_object_refs(object)? == 2u32 && f_object_drops()? == before)
+        }
+        assert(f_object_drops()? == before + 1u32)
+    }
+}
+
+test "async owned method results and discarded buffers preserve receiver" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        if true {
+            let value = f_object_result(0u32)?
+            defer close_object_quiet(move value)
+            AsyncBridgeProbe.reset()
+            assert(f_AsyncObject_method_string(value, 0u32)? == "hé\0世界")
+            assert(AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+            assert(f_AsyncObject_method_string_timeout(value, 1u32, 5000u32)? == "worker\0é")
+            let bytes = f_AsyncObject_method_bytes(value, false)?
+            assert(bytes.len() == 4 && bytes[0] == 0 && bytes[1] == 255 && bytes[2] == 128 && bytes[3] == 42)
+            assert(f_AsyncObject_method_bytes(value, true)?.len() == 0)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            let expired = try f_AsyncObject_method_string_timeout(value, 0u32, 0u32)
+            let .Err(error) = expired else { assert(false); return }
+            assert(error.code == -4 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            let expired_bytes = try f_AsyncObject_method_bytes_timeout(value, false, 0u32)
+            let .Err(bytes_error) = expired_bytes else { assert(false); return }
+            assert(bytes_error.code == -4 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.invalid()
+            let invalid = try f_AsyncObject_method_bytes(value, false)
+            let .Err(invalid_error) = invalid else { assert(false); return }
+            assert(invalid_error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(1u64)
+            let malformed = try f_AsyncObject_method_string(value, 0u32)
+            let .Err(malformed_error) = malformed else { assert(false); return }
+            assert(malformed_error.code == -2 && AsyncBridgeProbe.buffers() == 1u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(2u64)
+            let malformed_bytes = try f_AsyncObject_method_bytes(value, false)
+            let .Err(malformed_bytes_error) = malformed_bytes else { assert(false); return }
+            assert(malformed_bytes_error.code == -2 && AsyncBridgeProbe.buffers() == 1u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.clone_failure(1u64)
+            let clone = try f_AsyncObject_method_string(value, 0u32)
+            let .Err(clone_error) = clone else { assert(false); return }
+            assert(clone_error.code == 9 && AsyncBridgeProbe.completes() == 0u64)
+            AsyncBridgeProbe.reset()
+            let oversized = try f_AsyncObject_method_string(value, 3u32)
+            let .Err(oversized_error) = oversized else { assert(false); return }
+            assert(oversized_error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            AsyncBridgeProbe.reset()
+            let panic = try f_AsyncObject_method_string(value, 2u32)
+            let .Err(panic_error) = panic else { assert(false); return }
+            assert(panic_error.code == 2 && AsyncBridgeProbe.buffers() == 1u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.setup_fail()
+            let setup = try f_AsyncObject_method_string(value, 0u32)
+            let .Err(setup_error) = setup else { assert(false); return }
+            assert(setup_error.code == -3 && f_object_refs(value)? == 2u32)
+            assert(f_object_drops()? == before)
+        }
+        assert(f_object_drops()? == before + 1u32)
+    }
+}
+
+test "async object methods borrow and clean up their receiver" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        if true {
+            let value = f_object_result(0u32)?
+            defer close_object_quiet(move value)
+            AsyncBridgeProbe.reset()
+            assert(AsyncBridgeProbe.raw_method_bad_bool() == 254u64)
+            assert(AsyncBridgeProbe.object_clones() == 0u64 && AsyncBridgeProbe.object_starts() == 0u64)
+            AsyncBridgeProbe.bad_contract()
+            let contract = try f_AsyncObject_method_worker(value, true)
+            let .Err(error) = contract else { assert(false); return }
+            assert(error.code == -1 && AsyncBridgeProbe.object_clones() == 0u64 && AsyncBridgeProbe.object_starts() == 0u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.bad_object_checksum()
+            let checksum = try f_AsyncObject_method_worker(value, true)
+            let .Err(error) = checksum else { assert(false); return }
+            assert(error.code == -1 && AsyncBridgeProbe.object_clones() == 0u64 && AsyncBridgeProbe.object_starts() == 0u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.clone_failure(1u64)
+            let clone_error = try f_AsyncObject_method_worker(value, true)
+            let .Err(error) = clone_error else { assert(false); return }
+            assert(error.code == 9 && AsyncBridgeProbe.object_starts() == 0u64)
+            AsyncBridgeProbe.reset()
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            assert(f_AsyncObject_method_worker(value, true)? == 42u32)
+            assert(f_AsyncObject_method_worker_timeout(value, false, 5000u32)? == 0u32)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.setup_fail()
+            let setup = try f_AsyncObject_method_worker(value, true)
+            let .Err(error) = setup else { assert(false); return }
+            assert(error.code == -3 && f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            let timeout = try f_AsyncObject_method_pending_timeout(value, 0u32)
+            let .Err(error) = timeout else { assert(false); return }
+            assert(error.code == -4 && f_object_refs(value)? == 2u32)
+            assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.invalid()
+            let invalid = try f_AsyncObject_method_immediate(value)
+            let .Err(error) = invalid else { assert(false); return }
+            assert(error.code == -3 && f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            let panic = try f_AsyncObject_method_panic(value)
+            let .Err(error) = panic else { assert(false); return }
+            assert(error.code == 2 && f_object_refs(value)? == 2u32)
+        }
+        assert(f_object_drops()? == before + 1u32)
+    }
+}
+
+test "async borrowed objects survive worker wake alias and failure" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        if true {
+            let value = f_object_result(0u32)?
+            defer close_object_quiet(move value)
+            AsyncBridgeProbe.reset()
+            assert(f_object_arg_worker(true, value)? == 42u32)
+            assert(AsyncBridgeProbe.object_clones() == 1u64 && AsyncBridgeProbe.object_starts() == 1u64)
+            assert(AsyncBridgeProbe.polls() >= 2u64 && f_object_refs(value)? == 2u32)
+            assert(f_object_arg_worker_timeout(false, value, 5000u32)? == 0u32)
+            let alias = f_object_arg_alias(value)?
+            close_AsyncObject(move alias)?
+            assert(f_object_refs(value)? == 2u32 && f_object_drops()? == before)
+            AsyncBridgeProbe.reset()
+            let panic = try f_object_arg_panic(value)
+            let .Err(error) = panic else { assert(false); return }
+            assert(error.code == 2 && AsyncBridgeProbe.buffers() == 1u64)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.setup_fail()
+            let setup = try f_object_arg_worker(true, value)
+            let .Err(error) = setup else { assert(false); return }
+            assert(error.code == -3 && AsyncBridgeProbe.object_clones() == 1u64 && AsyncBridgeProbe.object_starts() == 1u64)
+            assert(f_object_refs(value)? == 2u32)
+        }
+        assert(f_object_drops()? == before + 1u32)
+    }
+}
+
+test "async borrowed object cancellation and discarded aliases release clones" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        if true {
+            let value = f_object_result(0u32)?
+            defer close_object_quiet(move value)
+            AsyncBridgeProbe.reset()
+            let pending = try f_object_arg_pending_timeout(value, 0u32)
+            let .Err(error) = pending else { assert(false); return }
+            assert(error.code == -4 && AsyncBridgeProbe.cancels() == 1u64)
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            let expired = try { let alias = f_object_arg_alias_timeout(value, 0u32)?; close_AsyncObject(move alias)?; false } catch { UniffiError { code } => code == -4 }
+            assert(expired && AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 1u64)
+            assert(f_object_refs(value)? == 2u32)
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.invalid()
+            let invalid = try { let alias = f_object_arg_alias(value)?; close_AsyncObject(move alias)?; false } catch { UniffiError { code } => code == -3 }
+            assert(invalid && AsyncBridgeProbe.object_frees() == 1u64)
+            assert(f_object_refs(value)? == 2u32)
+        }
+        assert(f_object_drops()? == before + 1u32)
+    }
+}
+
+test "async object argument checks precede clone and future creation" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let value = f_object_result(0u32)?
+        defer close_object_quiet(move value)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.bad_contract()
+        let contract = try f_object_arg_worker(true, value)
+        let .Err(contract_error) = contract else { assert(false); return }
+        assert(contract_error.code == -1 && AsyncBridgeProbe.object_clones() == 0u64 && AsyncBridgeProbe.object_starts() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.bad_object_checksum()
+        let checksum = try f_object_arg_worker(true, value)
+        let .Err(checksum_error) = checksum else { assert(false); return }
+        assert(checksum_error.code == -1 && AsyncBridgeProbe.object_clones() == 0u64 && AsyncBridgeProbe.object_starts() == 0u64)
+        for mode in 1u64..3u64 {
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.clone_failure(mode)
+            let failed = try f_object_arg_worker(true, value)
+            let .Err(error) = failed else { assert(false); return }
+            assert((error.code == 9 || error.code == -2) && AsyncBridgeProbe.object_clones() == 1u64 && AsyncBridgeProbe.object_starts() == 0u64)
+        }
+        AsyncBridgeProbe.reset()
+        assert(AsyncBridgeProbe.raw_bad_bool() == 254u64 && AsyncBridgeProbe.object_clones() == 0u64 && AsyncBridgeProbe.object_starts() == 0u64)
+        assert(f_object_refs(value)? == 2u32)
+    }
+}
+
+test "async objects transfer and clone linear owners" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        let before = f_object_drops()?
+        if true {
+            let value = f_object_result(0u32)?
+            defer close_object_quiet(move value)
+            let copy = clone_AsyncObject(value)?
+            close_AsyncObject(move copy)?
+            assert(f_object_drops()? == before)
+        }
+        assert(f_object_drops()? == before + 1u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 2u64)
+        let timed = f_object_result_timeout(0u32, 5000u32)?
+        close_AsyncObject(move timed)?
+        assert(f_object_drops()? == before + 2u32)
+    }
+}
+
+test "async objects discard lowered handles exactly once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let invalid = try { let v = f_object_result(0u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -3 }
+        assert(invalid && f_object_drops()? == before + 1u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 1u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let expired = try { let v = f_object_result_timeout(0u32, 0u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -4 }
+        assert(expired && f_object_drops()? == before + 2u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 1u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let invalid_timed = try { let v = f_object_result_timeout(0u32, 5000u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -3 }
+        assert(invalid_timed && f_object_drops()? == before + 3u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 1u64)
+    }
+}
+
+test "async object null and error slots never free phantom handles" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        let before = f_object_drops()?
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.null_object()
+        let null = try { let v = f_object_result(0u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -2 }
+        assert(null && f_object_drops()? == before + 1u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.null_object()
+        let null_timed = try { let v = f_object_result_timeout(0u32, 5000u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -2 }
+        assert(null_timed && f_object_drops()? == before + 2u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.null_object()
+        let null_expired = try { let v = f_object_result_timeout(0u32, 0u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -4 }
+        assert(null_expired && f_object_drops()? == before + 3u32)
+        assert(AsyncBridgeProbe.lowered_objects() == 1u64 && AsyncBridgeProbe.object_frees() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.poison_object_error()
+        let panic = try { let v = f_object_result(1u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == 2 }
+        assert(panic && AsyncBridgeProbe.object_frees() == 0u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.poison_object_error()
+        AsyncBridgeProbe.invalid()
+        let invalid = try { let v = f_object_result(1u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -3 }
+        assert(invalid && AsyncBridgeProbe.object_frees() == 0u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.poison_object_error()
+        let expired = try { let v = f_object_result_timeout(2u32, 0u32)?; close_AsyncObject(move v)?; false } catch { UniffiError { code } => code == -4 }
+        assert(expired && AsyncBridgeProbe.object_frees() == 0u64)
+    }
+}
+
+test "immediate scalar and boolean and void" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_immediate(41u32)? == 42u32)
+        assert(AsyncBridgeProbe.polls() == 1u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        assert(AsyncBridgeProbe.cancels() == 0u64 && AsyncBridgeProbe.buffers() == 0u64)
+        assert(f_flip(true)? == false)
+        assert(f_flip(false)? == true)
+        f_nothing()?
+    }
+}
+
+test "worker wakes the native waiter" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_worker(40u32)? == 42u32)
+        assert(AsyncBridgeProbe.polls() >= 2u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+    }
+}
+
+test "panic frees the native status buffer" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        let failed = try { let _value = f_panic_scalar()?; false } catch { UniffiError { code } => code == 2 }
+        assert(failed)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        assert(AsyncBridgeProbe.buffers() == 1u64)
+    }
+}
+
+test "invalid continuation cancels completes and frees" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let failed = try { let _value = f_immediate(1u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(failed)
+        assert(AsyncBridgeProbe.cancels() == 1u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let panic = try { let _value = f_panic_scalar()?; false } catch { UniffiError { code } => code == -3 }
+        assert(panic && AsyncBridgeProbe.buffers() == 1u64)
+        assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+    }
+}
+
+test "owned async results copy once and free native buffers" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_owned_string(1u32)? == "héllo\0世界")
+        assert(AsyncBridgeProbe.copies() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        assert(f_worker_owned(40u32)? == "worker\0=42")
+        assert(AsyncBridgeProbe.polls() >= 2u64 && AsyncBridgeProbe.buffers() == 1u64)
+        assert(f_owned_string(0u32)? == "")
+        AsyncBridgeProbe.reset()
+        let bytes = f_owned_bytes(1u32)?
+        assert(bytes.len() == 4 && bytes[0] == 0 && bytes[1] == 255 && bytes[2] == 128 && bytes[3] == 42)
+        assert(AsyncBridgeProbe.copies() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        let empty = f_owned_bytes(0u32)?
+        assert(empty.len() == 0)
+        AsyncBridgeProbe.reset()
+        let max_string = f_owned_string(4u32)?
+        assert(std.bytes.of_str(max_string).len() == 1000000 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        let max_bytes = f_owned_bytes(3u32)?
+        assert(max_bytes.len() == 1000000 && AsyncBridgeProbe.buffers() == 1u64)
+    }
+}
+
+test "malformed and oversized owned async results free once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(1)
+        let invalid_text = try f_owned_string(1u32)
+        let .Err(error) = invalid_text else { assert(false); return }
+        assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(1)
+        let invalid_bytes = try f_owned_bytes(1u32)
+        let .Err(error) = invalid_bytes else { assert(false); return }
+        assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(2)
+        let truncated = try f_owned_bytes(1u32)
+        let .Err(error) = truncated else { assert(false); return }
+        assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        let oversized = try f_owned_bytes(2u32)
+        let .Err(error) = oversized else { assert(false); return }
+        assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        let oversized_text = try f_owned_string(2u32)
+        let .Err(error) = oversized_text else { assert(false); return }
+        assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        let panic = try f_owned_string(3u32)
+        let .Err(error) = panic else { assert(false); return }
+        assert(error.code == 2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}
+
+test "invalid continuation discards lowered owned result without copying" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let failed = try f_owned_bytes(1u32)
+        let .Err(error) = failed else { assert(false); return }
+        assert(error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let failed_text = try f_owned_string(1u32)
+        let .Err(error) = failed_text else { assert(false); return }
+        assert(error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        AsyncBridgeProbe.corrupt(3)
+        let panic = try f_owned_string(3u32)
+        let .Err(error) = panic else { assert(false); return }
+        assert(error.code == -3 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}
+
+test "async payload errors preserve typed values and panic" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_checked(4u32)? == 5u32)
+        AsyncBridgeProbe.reset()
+        let bad = try { f_checked(0u32)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Bad { f_0, f_1, f_2 } => f_0 == "bad é\0" && f_1.len() == 2 && f_1[0] == 0 && f_1[1] == 255 && f_2
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(bad && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+        let empty = try { f_checked(1u32)?; false } catch {
+            Error_Problem { value } => value is .V_Empty
+            UniffiError { .. } => false
+        }
+        assert(empty)
+        AsyncBridgeProbe.reset()
+        let panic = try { f_checked(2u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}
+
+test "malformed and discarded async payload errors free once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        for mode in 4u64..6u64 {
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(mode)
+            let failed = try { f_checked(0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(failed && AsyncBridgeProbe.buffers() == 1u64)
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        }
+        AsyncBridgeProbe.reset()
+        let oversized = try { f_checked(3u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(oversized && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let failed = try { f_checked(0u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -3
+        }
+        assert(failed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+    }
+}
+
+test "contract and checksum mismatch never create a future" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.bad_contract()
+        let contract = try { let _value = f_immediate(1u32)?; false } catch { UniffiError { code } => code == -1 }
+        assert(contract && AsyncBridgeProbe.calls() == 0u64 && AsyncBridgeProbe.frees() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.bad_checksum()
+        let checksum = try { let _value = f_immediate(1u32)?; false } catch { UniffiError { code } => code == -1 }
+        assert(checksum && AsyncBridgeProbe.calls() == 0u64 && AsyncBridgeProbe.frees() == 0u64)
+    }
+}
+
+test "failed waiter setup frees unpolled future" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.setup_fail()
+        let failed = try { let _value = f_immediate(1u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(failed && AsyncBridgeProbe.polls() == 0u64 && AsyncBridgeProbe.cancels() == 0u64)
+        assert(AsyncBridgeProbe.completes() == 0u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.setup_fail()
+        let owned = try f_owned_bytes(1u32)
+        let .Err(error) = owned else { assert(false); return }
+        assert(error.code == -3 && AsyncBridgeProbe.polls() == 0u64 && AsyncBridgeProbe.buffers() == 0u64)
+        assert(AsyncBridgeProbe.completes() == 0u64 && AsyncBridgeProbe.frees() == 1u64)
+    }
+}
+
+test "timed bridge checks contract before starting future" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.bad_contract()
+        let contract = try { let _v = f_immediate_timeout(1u32, 5000u32)?; false } catch { UniffiError { code } => code == -1 }
+        assert(contract && AsyncBridgeProbe.calls() == 0u64 && AsyncBridgeProbe.polls() == 0u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.bad_checksum()
+        let checksum = try { let _v = f_immediate_timeout(1u32, 5000u32)?; false } catch { UniffiError { code } => code == -1 }
+        assert(checksum && AsyncBridgeProbe.calls() == 0u64 && AsyncBridgeProbe.polls() == 0u64)
+    }
+}
+
+test "timed bridge completes ready and preserves bool void" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_immediate_timeout(41u32, 5000u32)? == 42u32)
+        assert(AsyncBridgeProbe.polls() == 1u64 && AsyncBridgeProbe.cancels() == 0u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        assert(!f_flip_timeout(true, 5000u32)?)
+        assert(f_flip_timeout(false, 5000u32)?)
+        f_nothing_timeout(5000u32)?
+    }
+}
+
+test "timed bridge polls once at zero deadline and disposes pending" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        let before = f_timed_poll_count()?
+        let expired = try { let _v = f_never_wake_timeout(0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(expired && f_timed_poll_count()? == before + 1u32)
+        assert(AsyncBridgeProbe.polls() == 1u64 && AsyncBridgeProbe.cancels() == 1u64)
+        assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let expired_ready = try { let _v = f_immediate_timeout(1u32, 0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(expired_ready && AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.polls() == 1u64)
+        assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+    }
+}
+
+test "timed invalid continuation setup and panic clean up" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let invalid = try { let _v = f_immediate_timeout(1u32, 5000u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(invalid && AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.invalid()
+        let invalid_panic = try { let _v = f_panic_scalar_timeout(5000u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(invalid_panic && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.setup_fail()
+        let setup = try { let _v = f_immediate_timeout(1u32, 5000u32)?; false } catch { UniffiError { code } => code == -3 }
+        assert(setup && AsyncBridgeProbe.polls() == 0u64 && AsyncBridgeProbe.completes() == 0u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let panic = try { let _v = f_panic_scalar_timeout(5000u32)?; false } catch { UniffiError { code } => code == 2 }
+        assert(panic && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+    }
+}
+
+test "timed owned results deliver or discard exactly once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_owned_string_timeout(1u32, 5000u32)? == "héllo\0世界")
+        assert(AsyncBridgeProbe.copies() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        let bytes = f_owned_bytes_timeout(1u32, 5000u32)?
+        assert(bytes.len() == 4 && bytes[0] == 0 && bytes[1] == 255)
+        assert(AsyncBridgeProbe.copies() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        for mode in 0u32..2u32 {
+            AsyncBridgeProbe.reset()
+            if mode == 1 { AsyncBridgeProbe.invalid() }
+            let result = try f_owned_bytes_timeout(1u32, if mode == 0 { 0u32 } else { 5000u32 })
+            let .Err(error) = result else { assert(false); return }
+            assert(error.code == if mode == 0 { -4 } else { -3 })
+            assert(AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+            AsyncBridgeProbe.reset()
+            if mode == 1 { AsyncBridgeProbe.invalid() }
+            let text = try f_owned_string_timeout(1u32, if mode == 0 { 0u32 } else { 5000u32 })
+            let .Err(error) = text else { assert(false); return }
+            assert(error.code == if mode == 0 { -4 } else { -3 })
+            assert(AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        }
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(2)
+        let result = try f_owned_bytes_timeout(1u32, 5000u32)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == -2 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}
+
+priv fn valid_nested_error(values: Vec<Option<str>>, table: Map<str, Vec<u32>>) -> bool {
+    if values.len() != 2u64 || values[0] != .Some("é\0") || !(values[1] is .None) { return false }
+    let .Some(numbers) = table.lookup("alpha") else { return false }
+    numbers.len() == 2u64 && numbers[0] == 4u32 && numbers[1] == 9u32
+}
+
+test "timed nested payload errors decode or discard exactly once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        let typed = try { f_checked_timeout(6u32, 5000u32)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Nested { f_0, f_1 } => valid_nested_error(f_0, f_1)
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(typed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+        for mode in [6u64, 7u64] {
+            AsyncBridgeProbe.reset()
+            AsyncBridgeProbe.corrupt(mode)
+            let malformed = try { f_checked_timeout(6u32, 5000u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(malformed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+        }
+        for mode in 0u32..2u32 {
+            AsyncBridgeProbe.reset()
+            if mode == 1 { AsyncBridgeProbe.invalid() }
+            let failed = try { f_checked_timeout(6u32, if mode == 0 { 0u32 } else { 5000u32 })?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == if mode == 0 { -4 } else { -3 }
+            }
+            assert(failed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        }
+    }
+}
+
+test "timed declared errors decode or discard exactly once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_checked_timeout(4u32, 5000u32)? == 5u32)
+        AsyncBridgeProbe.reset()
+        let typed = try { f_checked_timeout(0u32, 5000u32)?; false } catch {
+            Error_Problem { value } => match value { .V_Bad { f_0, .. } => f_0 == "bad é\0", _ => false }
+            UniffiError { .. } => false
+        }
+        assert(typed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 1u64)
+        for mode in 0u32..2u32 {
+            AsyncBridgeProbe.reset()
+            if mode == 1 { AsyncBridgeProbe.invalid() }
+            let failed = try { f_checked_timeout(0u32, if mode == 0 { 0u32 } else { 5000u32 })?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == if mode == 0 { -4 } else { -3 }
+            }
+            assert(failed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+            assert(AsyncBridgeProbe.cancels() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        }
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(4)
+        let malformed = try { f_checked_timeout(0u32, 5000u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(malformed && AsyncBridgeProbe.buffers() == 1u64)
+    }
+}
+
+test "timed worker cancellation races dispose exactly once" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        for _ in 0..200u64 {
+            AsyncBridgeProbe.reset()
+            let result = try f_worker_timeout(7u32, 1u32)
+            match result {
+                .Ok(value) => assert(value == 9u32),
+                .Err(UniffiError { code }) => assert(code == -4),
+            }
+            assert(AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+            assert(AsyncBridgeProbe.cancels() <= 1u64)
+        }
+    }
+}
+
+test "owned results with declared errors respect status ownership" {
+    provide { UniffiScalarBridge, AsyncBridgeProbe } {
+        AsyncBridgeProbe.reset()
+        assert(f_checked_string(0u32)? == "héllo\0世界")
+        assert(AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        let bytes = f_checked_bytes(0u32)?
+        assert(bytes.len() == 4 && bytes[0] == 0 && bytes[1] == 255)
+        assert(AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(8u64)
+        let typed = try { let _v = f_checked_string(1u32)?; false } catch {
+            Error_Problem { value } => value is .V_Empty
+            UniffiError { .. } => false
+        }
+        assert(typed && AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(4u64)
+        let malformed = try { let _v = f_checked_bytes(1u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(malformed && AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(8u64)
+        let panic = try { let _v = f_checked_string(2u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic && AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+        AsyncBridgeProbe.reset()
+        assert(f_checked_string_async(0u32)? == "héllo\0世界")
+        assert(AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.completes() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let ab = f_checked_bytes_async(0u32)?
+        assert(ab.len() == 4 && ab[1] == 255 && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(8u64)
+        let async_typed = try { let _v = f_checked_string_async(1u32)?; false } catch {
+            Error_Problem { value } => value is .V_Empty
+            UniffiError { .. } => false
+        }
+        assert(async_typed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.completes() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(8u64)
+        AsyncBridgeProbe.invalid()
+        let invalid = try { let _v = f_checked_bytes_async(1u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -3
+        }
+        assert(invalid && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let expired = try { let _v = f_checked_string_async_timeout(1u32, 0u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -4
+        }
+        assert(expired && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let expired_value = try { let _v = f_checked_bytes_async_timeout(0u32, 0u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -4
+        }
+        assert(expired_value && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        let timed_typed = try { let _v = f_checked_bytes_async_timeout(1u32, 5000u32)?; false } catch {
+            Error_Problem { value } => value is .V_Empty
+            UniffiError { .. } => false
+        }
+        assert(timed_typed && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.frees() == 1u64)
+        AsyncBridgeProbe.reset()
+        AsyncBridgeProbe.corrupt(1u64)
+        let bad_value = try { let _v = f_checked_bytes_async(0u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(bad_value && AsyncBridgeProbe.buffers() == 1u64)
+        AsyncBridgeProbe.reset()
+        let too_large = try { let _v = f_checked_string(7u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(too_large && AsyncBridgeProbe.calls() == 1u64 && AsyncBridgeProbe.buffers() == 1u64 && AsyncBridgeProbe.copies() == 0u64)
+    }
+}

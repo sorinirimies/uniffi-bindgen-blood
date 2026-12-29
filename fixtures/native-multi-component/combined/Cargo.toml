@@ -1,0 +1,16 @@
+[package]
+name = "native-multi-combined"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+invalid = ["bridge-beta/invalid"]
+external = ["bridge-beta/external"]
+
+[dependencies]
+bridge-alpha = { path = "../bridge-alpha" }
+bridge-beta = { path = "../bridge-beta" }

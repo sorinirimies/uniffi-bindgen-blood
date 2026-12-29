@@ -16,6 +16,13 @@ def "test notes: heading install and changes" [] {
     assert ($n | str contains "- A thing")
 }
 
+def "test notes: alpha requires explicit version and labels platform" [] {
+    let n = (notes "0.1.0-alpha.1" "- Test")
+    assert ($n | str contains 'cargo install uniffi-bindgen-blood --version 0.1.0-alpha.1')
+    assert ($n | str contains 'Linux x86-64 generator binary')
+    assert not ((notes "0.1.0" "- Test") | str contains '--version')
+}
+
 # The notes listed bare `cargo install` lines; the web UI was easy to miss.
 def "test notes: each install line says which binary it is" [] {
     let bins = [[crate summary]; [app "App: terminal UI"] [app-web "App web: local web UI"] [app-gui ""]]

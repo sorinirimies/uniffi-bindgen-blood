@@ -1,0 +1,28 @@
+[package]
+name = "native_record_bridge_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+nested = []
+recursive = []
+recursive-enum = []
+owned-input = []
+throwing = []
+record-multiple = []
+record-owned = []
+record-borrowed = []
+record-throwing = []
+record-string-result = []
+container-async = []
+container-multiple = []
+unsupported-set = []
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+uniffi = "0.33"

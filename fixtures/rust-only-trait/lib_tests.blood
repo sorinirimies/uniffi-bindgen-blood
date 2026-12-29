@@ -1,0 +1,29 @@
+priv fn close_quiet(move value: Object_Counter) needs { UniffiFfi } {
+    let _ignored = try close_Counter(move value)
+}
+
+test "Rust-only trait clone method argument result and drop" {
+    provide { UniffiFfi } {
+        let before = f_drops()?
+        if true {
+            let first = f_make(42)?
+            defer close_quiet(move first)
+            if true {
+                let other = clone_Counter(first)?
+                defer close_quiet(move other)
+                let returned = f_echo(other)?
+                defer close_quiet(move returned)
+                assert(f_Counter_value(first, 1)? == 43)
+                assert(f_Counter_value(returned, 0)? == 42)
+                assert(f_use_counter(other, 3)? == 45)
+                assert(f_Counter_flag(first, true)?)
+                assert(!f_Counter_flag(first, false)?)
+                assert(f_Counter_maybe_panic(first, false)? == 42)
+                assert((try f_Counter_maybe_panic(first, true)).is_err())
+                assert(f_Counter_value(first, 0)? == 42)
+            }
+            assert(f_drops()? == before)
+        }
+        assert(f_drops()? == before + 1)
+    }
+}

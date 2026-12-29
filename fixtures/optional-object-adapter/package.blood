@@ -1,0 +1,13 @@
+Package {
+    name: "optional_object_adapter_test"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_optional_object_adapter_*", "ffi_optional_object_adapter_*", "uniffi_blood_copy_*", "adapter_probe_*"]
+        linux: Link {
+            libs: ["optional_object_adapter"]
+            lib_dirs: ["vendor"]
+            c_sources: ["uniffi_blood_copy.c", "probe.c"]
+        }
+    }
+}

@@ -1,0 +1,12 @@
+Package {
+    name: "namespaced_collision_regular"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_duplicate_left_*", "ffi_duplicate_left_*"]
+        linux: Link {
+            libs: ["duplicate_left"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

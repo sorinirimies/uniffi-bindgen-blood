@@ -4,7 +4,9 @@
 //! UniFFI 0.33 dropped its own `BindingGenerator` trait for a loader that every
 //! generator drives itself; this module keeps that small contract in one place.
 
-use anyhow::{Result, bail};
+use std::collections::BTreeMap;
+
+use anyhow::{Result, bail, ensure};
 use camino::{Utf8Path, Utf8PathBuf};
 use uniffi_bindgen::{BindgenLoader, BindgenPaths, CargoMetadataOptions, Component, GlobalConfig};
 
@@ -13,6 +15,10 @@ use uniffi_bindgen::{BindgenLoader, BindgenPaths, CargoMetadataOptions, Componen
 pub(crate) struct GenerationSettings {
     /// Directory to write the generated files to.
     pub out_dir: Utf8PathBuf,
+    /// Limit output while retaining all loaded components for type resolution.
+    pub crate_filter: Option<String>,
+    /// Original enum shape, which ComponentInterface does not expose.
+    pub enum_shapes: BTreeMap<(String, String), (String, uniffi_meta::EnumShape)>,
 }
 
 /// A language backend.
@@ -81,17 +87,30 @@ pub(crate) fn generate<G: BindingGenerator>(
     {
         bail!("no UniFFI metadata found for crate {filter}");
     }
+    let mut enum_shapes = BTreeMap::new();
+    for (owner, group) in &metadata {
+        for item in &group.items {
+            if let uniffi_meta::Metadata::Enum(definition) = item {
+                let key = (owner.clone(), definition.name.clone());
+                let shape = (definition.module_path.clone(), definition.shape);
+                ensure!(
+                    enum_shapes.insert(key, shape).is_none(),
+                    "ambiguous enum metadata: {owner}::{}",
+                    definition.name
+                );
+            }
+        }
+    }
     let cis = loader.load_cis(request.source, metadata)?;
     let mut components = loader.load_components(cis, |_, toml| generator.new_config(&toml))?;
     let settings = GenerationSettings {
         out_dir: request.out_dir.to_owned(),
+        crate_filter: request.crate_filter.map(str::to_owned),
+        enum_shapes,
     };
     generator.update_component_configs(&settings, &mut components)?;
     for component in &mut components {
         component.ci.derive_ffi_funcs()?;
-    }
-    if let Some(filter) = request.crate_filter {
-        components.retain(|c| c.ci.crate_name() == filter);
     }
     std::fs::create_dir_all(&settings.out_dir)?;
     generator.write_bindings(&settings, &components)

@@ -1,0 +1,74 @@
+
+pub fn verify_external_nested_record_malformed_wire() {
+    let truncated = Vec.new<u8>(); truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+    assert((try decode_external_record_5_alpha_Leaf(truncated)).is_err())
+    let invalid_utf8 = Vec.new<u8>(); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(1u8); invalid_utf8.push(255u8)
+    invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8)
+    assert((try decode_external_record_5_alpha_Leaf(invalid_utf8)).is_err())
+    let trailing = Vec.new<u8>(); for _i in 0..9 { trailing.push(0u8) }
+    assert((try decode_external_record_5_alpha_Leaf(trailing)).is_err())
+}
+
+pub fn verify_external_record_containers_malformed_wire() {
+    let bad_option = Vec.new<u8>(); for _i in 0..4 { bad_option.push(0u8) }; bad_option.push(2u8)
+    assert((try decode_external_record_5_alpha_Deep(bad_option)).is_err())
+    let truncated = Vec.new<u8>(); truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+    assert((try decode_external_record_5_alpha_Deep(truncated)).is_err())
+    let bad_nested = Vec.new<u8>(); for _i in 0..9 { bad_nested.push(0u8) }
+    bad_nested.push(1u8) // map count
+    for _i in 0..7 { bad_nested.push(0u8) }; bad_nested.push(1u8) // empty key; vector count
+    bad_nested.push(2u8) // invalid option tag
+    assert((try decode_external_record_5_alpha_Deep(bad_nested)).is_err())
+}
+
+pub fn verify_external_enum_malformed_wire() {
+    let bad_nested = Vec.new<u8>()
+    bad_nested.push(0u8); bad_nested.push(0u8); bad_nested.push(0u8); bad_nested.push(1u8)
+    for _i in 0..4 { bad_nested.push(0u8) }; bad_nested.push(2u8)
+    assert((try decode_external_enum_5_alpha_DeepMessage(bad_nested)).is_err())
+    let bad_tag = Vec.new<u8>(); bad_tag.push(0u8); bad_tag.push(0u8); bad_tag.push(0u8); bad_tag.push(0u8)
+    assert((try decode_external_enum_5_alpha_Message(bad_tag)).is_err())
+    let truncated = Vec.new<u8>(); truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(2u8)
+    assert((try decode_external_enum_5_alpha_Message(truncated)).is_err())
+    let trailing = Vec.new<u8>(); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(1u8); trailing.push(0u8)
+    assert((try decode_external_enum_5_alpha_Message(trailing)).is_err())
+    let invalid_utf8 = Vec.new<u8>(); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(2u8)
+    invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(1u8); invalid_utf8.push(255u8)
+    assert((try decode_external_enum_5_alpha_Message(invalid_utf8)).is_err())
+}
+
+pub fn verify_external_error_malformed_wire() {
+    let bad_tag = Vec.new<u8>(); bad_tag.push(0u8); bad_tag.push(0u8); bad_tag.push(0u8); bad_tag.push(0u8)
+    assert((try decode_external_enum_5_alpha_FlatFault(bad_tag)).is_err())
+    let truncated = Vec.new<u8>(); truncated.push(0u8); truncated.push(0u8); truncated.push(0u8); truncated.push(1u8)
+    assert((try decode_external_enum_5_alpha_FlatFault(truncated)).is_err())
+    let invalid_utf8 = Vec.new<u8>(); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(1u8)
+    invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(0u8); invalid_utf8.push(1u8); invalid_utf8.push(255u8)
+    assert((try decode_external_enum_5_alpha_FlatFault(invalid_utf8)).is_err())
+    let trailing = Vec.new<u8>(); trailing.push(0u8); trailing.push(0u8); trailing.push(0u8); trailing.push(1u8); trailing.push(0u8)
+    assert((try decode_external_enum_5_alpha_PayloadFault(trailing)).is_err())
+}
+
+pub extern service ExternalProbe {
+    fn reset() = "uniffi_test_external_reset"
+    fn frees() -> u64 = "uniffi_test_external_frees"
+}
+
+pub fn verify_external_error_free() needs { UniffiFfi, UniffiBloodCopy, ExternalProbe } {
+    for mode in 10u8..14u8 {
+        ExternalProbe.reset()
+        let malformed = try { f_external_flat_failure(mode)?; false } catch {
+            uniffi_alpha.Error_FlatFault { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(malformed)
+        assert(ExternalProbe.frees() == 1u64)
+        ExternalProbe.reset()
+        let malformed_nested = try { f_external_deep_failure(mode)?; false } catch {
+            uniffi_alpha.Error_DeepFault { .. } => false
+            UniffiError { code } => code == -2
+        }
+        assert(malformed_nested)
+        assert(ExternalProbe.frees() == 1u64)
+    }
+}

@@ -1,0 +1,337 @@
+extern service RecordTest {
+    fn mode(value: u8) = "record_test_mode"
+    fn frees() -> u64 = "record_test_frees"
+    fn calls() -> u64 = "record_test_calls"
+    fn allocation_mode(value: u8) = "record_test_allocation_mode"
+    fn input_frees() -> u64 = "record_test_input_frees"
+    fn copies() -> u64 = "record_test_copies"
+}
+
+fn bridge_sets() -> Record_SetValues {
+    let words = Map.new<str, bool>()
+    words.insert("é\0🦀", false); words.insert("", true)
+    let flags = Map.new<bool, bool>()
+    flags.insert(false, false); flags.insert(true, true)
+    let nested = Vec.new<Option<UniffiSet_u32>>()
+    let members = Map.new<u32, bool>()
+    members.insert(7u32, false); members.insert(4294967295u32, true)
+    nested.push(.None); nested.push(.Some(UniffiSet_u32 { values: members }))
+    Record_SetValues { f_words: UniffiSet_string { values: words }, f_flags: UniffiSet_bool { values: flags }, f_nested: nested }
+}
+
+fn assert_bridge_sets(value: Record_SetValues) {
+    assert(value.f_words.values.lookup("é\0🦀") == .Some(true))
+    assert(value.f_words.values.lookup("") == .Some(true))
+    assert(value.f_flags.values.lookup(false) == .Some(true))
+    assert(value.f_flags.values.lookup(true) == .Some(true))
+    assert(value.f_nested.len() == 2 && value.f_nested[0] is .None)
+    let .Some(members) = value.f_nested[1] else { assert(false); return }
+    assert(members.values.lookup(7u32) == .Some(true))
+    assert(members.values.lookup(4294967295u32) == .Some(true))
+}
+
+test "native bridge sets round trip and clean malformed buffers" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let values = Map.new<u32, bool>()
+        values.insert(1u32, false); values.insert(2u32, true)
+        let input = UniffiSet_u32 { values }
+        let input_frees = RecordTest.input_frees()
+        let output = f_echo_set_numbers(input)?
+        assert(output.values.lookup(1u32) == .Some(true))
+        assert(output.values.lookup(2u32) == .Some(true))
+        assert(RecordTest.input_frees() == input_frees + 1u64)
+        let empty = UniffiSet_u32 { values: Map.new<u32, bool>() }
+        assert(f_echo_set_numbers(empty)?.values.len() == 0)
+        assert_bridge_sets(f_echo_set_values(bridge_sets())?)
+        assert_bridge_sets(f_async_echo_set_values(bridge_sets())?)
+        assert_bridge_sets(f_async_echo_set_values_timeout(bridge_sets(), 1000u32)?)
+        let timeout_input_frees = RecordTest.input_frees()
+        let timeout_result_frees = RecordTest.frees()
+        let timeout_copies = RecordTest.copies()
+        let expired = try { f_async_echo_set_values_timeout(bridge_sets(), 0u32)?; false } catch { UniffiError { code } => code == -4 }
+        assert(expired && RecordTest.input_frees() == timeout_input_frees + 1u64)
+        assert(RecordTest.frees() == timeout_result_frees + 1u64)
+        assert(RecordTest.copies() == timeout_copies)
+        RecordTest.mode(18u8)
+        let frees = RecordTest.frees()
+        let duplicate = f_echo_set_numbers(input)?
+        assert(duplicate.values.len() == 1 && RecordTest.frees() == frees + 1u64)
+        for mode in [16u8, 17u8] {
+            let frees = RecordTest.frees()
+            RecordTest.mode(mode)
+            let rejected = try { f_echo_set_numbers(input)?; false } catch { UniffiError { code } => code == -2 }
+            assert(rejected && RecordTest.frees() == frees + 1u64)
+        }
+        let flags = Map.new<bool, bool>()
+        flags.insert(false, true)
+        let frees = RecordTest.frees()
+        RecordTest.mode(19u8)
+        let invalid_flag = try { f_echo_set_flags(UniffiSet_bool { values: flags })?; false } catch { UniffiError { code } => code == -2 }
+        assert(invalid_flag && RecordTest.frees() == frees + 1u64)
+        let frees = RecordTest.frees()
+        RecordTest.mode(15u8)
+        let rejected = try { f_async_echo_set_values_timeout(bridge_sets(), 1000u32)?; false } catch { UniffiError { code } => code == -2 }
+        assert(rejected && RecordTest.frees() == frees + 1u64)
+    }
+}
+
+fn bridge_node(depth: u32) -> Record_BridgeNode {
+    let children = Vec.new<Record_BridgeNode>()
+    if depth > 0u32 { children.push(bridge_node(depth - 1u32)) }
+    Record_BridgeNode { f_value: depth, f_text: "é\0", f_children: children }
+}
+
+test "recursive record and enum use bounded bridge codecs" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let value = bridge_node(3u32)
+        let result = f_echo_bridge_node(value)?
+        assert(result.f_value == 3u32 && result.f_text == "é\0")
+        assert(result.f_children.view_of()[0].f_value == 2u32)
+        let async_result = f_async_echo_bridge_node(value)?
+        assert(async_result.f_value == 3u32 && async_result.f_children.view_of()[0].f_value == 2u32)
+        let timed_result = f_async_echo_bridge_node_timeout(value, 1000u32)?
+        assert(timed_result.f_value == 3u32 && timed_result.f_children.view_of()[0].f_value == 2u32)
+        let children = Vec.new<Enum_BridgeTree>()
+        children.push(Enum_BridgeTree.V_Leaf { f_0: 42u32 })
+        let tree = f_echo_bridge_tree(Enum_BridgeTree.V_Branch { f_0: children })?
+        let .V_Branch { f_0: values } = tree else { assert(false); return }
+        let .V_Leaf { f_0: leaf } = values.view_of()[0] else { assert(false); return }
+        assert(leaf == 42u32)
+
+        let before = RecordTest.calls()
+        let rejected_input = try { f_echo_bridge_node(bridge_node(80u32))?; false } catch { UniffiError { code } => code == -2 }
+        assert(rejected_input && RecordTest.calls() == before)
+        let budget = 3u64
+        let offset = 0u64
+        let encoded = encode_record_BridgeNode(value)?
+        let budget_failed = try { read_bounded_record_BridgeNode(encoded.view_of(), mut offset, 0u32, mut budget)?; false } catch { UniffiError { code } => code == -2 }
+        assert(budget_failed)
+
+        RecordTest.mode(14u8)
+        let frees = RecordTest.frees()
+        let bad = try { f_echo_bridge_node(value)?; false } catch { UniffiError { code } => code == -2 }
+        assert(bad && RecordTest.frees() == frees + 1u64)
+        RecordTest.mode(15u8)
+        let async_frees = RecordTest.frees()
+        let async_bad = try { f_async_echo_bridge_node_timeout(value, 1000u32)?; false } catch { UniffiError { code } => code == -2 }
+        assert(async_bad && RecordTest.frees() == async_frees + 1u64)
+        for depth in [80u32] {
+            let frees = RecordTest.frees()
+            let too_deep = try { f_make_bridge_node(depth, false)?; false } catch { UniffiError { code } => code == -2 }
+            assert(too_deep && RecordTest.frees() == frees + 1u64)
+        }
+        let frees = RecordTest.frees()
+        let too_large = try { f_make_bridge_node(0u32, true)?; false } catch { UniffiError { code } => code == -2 }
+        assert(too_large && RecordTest.frees() == frees + 1u64)
+    }
+}
+
+test "ordinary enum wire codecs preserve variants and free malformed results" {
+    provide { UniffiScalarBridge, RecordTest } {
+        assert(f_echo_message(Enum_Message.V_Empty)? is .V_Empty)
+        let data = Vec.new<u8>()
+        data.push(0u8); data.push(255u8)
+        let value = Enum_Message.V_Data { f_0: "é\0🦀", f_1: true, f_2: data }
+        let result = f_echo_message(value)?
+        let .V_Data { f_0: text, f_1: flag, f_2: bytes } = result else { assert(false); return }
+        assert(text == "é\0🦀" && flag && bytes.len() == 2 && bytes[1] == 255u8)
+        let values = Vec.new<Option<u32>>()
+        values.push(.None); values.push(.Some(42u32))
+        let nested = f_echo_message(Enum_Message.V_Nested { f_0: values })?
+        let .V_Nested { f_0: received } = nested else { assert(false); return }
+        assert(received.len() == 2 && received[0] is .None && received[1] == .Some(42u32))
+        let items = Vec.new<Enum_Message>()
+        items.push(Enum_Message.V_Empty); items.push(value.clone())
+        let record = f_echo_message_record(Record_MessageRecord { f_value: value.clone(), f_items: items })?
+        assert(record.f_value is .V_Data && record.f_items.len() == 2 && record.f_items[0] is .V_Empty)
+        for mode in [12u8, 13u8] {
+            let before = RecordTest.frees()
+            RecordTest.mode(mode)
+            let rejected = try { f_echo_message(value)?; false } catch { UniffiError { code } => code == -2 }
+            assert(rejected && RecordTest.frees() == before + 1u64)
+        }
+    }
+}
+
+test "duration and timestamp use checked wire codecs" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let duration = UniffiDuration { seconds: 123u64, nanoseconds: 999999999u32 }
+        let timestamp = UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }
+        let d = f_echo_duration(duration)?
+        let t = f_echo_timestamp(timestamp)?
+        assert(d.seconds == 123u64 && d.nanoseconds == 999999999u32)
+        assert(t.seconds == -2i64 && t.nanoseconds == 500000000u32)
+        let ambiguous_from_rust = f_ambiguous_timestamp()?
+        assert(ambiguous_from_rust.seconds == 0i64 && ambiguous_from_rust.nanoseconds == 500000000u32)
+        let nested = Vec.new<Option<UniffiDuration>>()
+        nested.push(.None); nested.push(.Some(UniffiDuration { seconds: 123u64, nanoseconds: 999999999u32 }))
+        let value = Record_TimeValues { f_duration: duration, f_timestamp: timestamp, f_nested: nested }
+        let result = f_echo_times(value)?
+        assert(result.f_duration.seconds == 123u64 && result.f_timestamp.seconds == -2i64)
+        assert(result.f_nested.len() == 2 && result.f_nested[0] is .None)
+        let .Some(inner) = result.f_nested[1] else { assert(false); return }
+        assert(inner.nanoseconds == 999999999u32)
+        let calls = RecordTest.calls()
+        let bad_duration = try f_echo_duration(UniffiDuration { seconds: 0u64, nanoseconds: 1000000000u32 })
+        let .Err(duration_error) = bad_duration else { assert(false); return }
+        assert(duration_error.code == -2)
+        let ambiguous = try f_echo_timestamp(UniffiTimestamp { seconds: -1i64, nanoseconds: 500000000u32 })
+        let .Err(timestamp_error) = ambiguous else { assert(false); return }
+        assert(timestamp_error.code == -2 && RecordTest.calls() == calls)
+        RecordTest.mode(11u8)
+        let native_frees = RecordTest.frees()
+        let invalid_result = try f_echo_duration(UniffiDuration { seconds: 1u64, nanoseconds: 2u32 })
+        let .Err(result_error) = invalid_result else { assert(false); return }
+        assert(result_error.code == -2 && RecordTest.frees() == native_frees + 1u64)
+    }
+}
+
+test "nested record inputs and results use checked codecs" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let leaf = Record_Leaf { f_text: "é\0🦀", f_flag: true }
+        let entries = Vec.new<Option<Record_Leaf>>()
+        entries.push(.None)
+        entries.push(.Some(Record_Leaf { f_text: "é\0🦀", f_flag: true }))
+        let named = Map.new<str, Record_Leaf>()
+        named.insert("key\0", Record_Leaf { f_text: "é\0🦀", f_flag: true })
+        let value = Record_NestedRecord { f_child: leaf, f_entries: entries, f_named: named }
+        let before = RecordTest.calls()
+        let frees = RecordTest.input_frees()
+        let got = f_echo_nested(value)?
+        assert(RecordTest.calls() == before + 1 && RecordTest.input_frees() == frees + 1)
+        assert(got.f_child.f_text == "é\0🦀" && got.f_child.f_flag)
+        assert(got.f_entries.len() == 2 && got.f_entries.view_of()[0] is .None)
+        let .Some(child) = got.f_entries.view_of()[1] else { assert(false); return }
+        assert(child.f_text == "é\0🦀" && child.f_flag)
+        let .Some(mapped) = got.f_named.lookup("key\0") else { assert(false); return }
+        assert(mapped.f_text == "é\0🦀" && mapped.f_flag)
+        RecordTest.mode(8)
+        let native_frees = RecordTest.frees()
+        let rejected = try { f_echo_nested(value)?; false } catch { UniffiError { code } => code == -2 }
+        assert(rejected && RecordTest.frees() == native_frees + 1)
+    }
+}
+
+test "top-level option sequence and map use checked codecs" {
+    provide { UniffiScalarBridge, RecordTest } {
+        assert(f_produce_optional(false)? is .None)
+        let .Some(produced) = f_produce_optional(true)? else { assert(false); return }
+        assert(produced == "output é\0")
+        let none: Option<Vec<str>> = .None
+        assert(f_echo_optional(none)? is .None)
+        let words = Vec.new<str>()
+        words.push("é\0🦀")
+        let .Some(received) = f_echo_optional(.Some(words))? else { assert(false); return }
+        assert(received.len() == 1 && received[0] == "é\0🦀")
+        let empty = Vec.new<str>()
+        let .Some(empty_result) = f_echo_optional(.Some(empty))? else { assert(false); return }
+        assert(empty_result.len() == 0)
+        let sequence = Vec.new<Option<u32>>()
+        sequence.push(.None)
+        sequence.push(.Some(42u32))
+        assert(f_consume_sequence(sequence)? == 42u32)
+        let result = f_echo_sequence(sequence)?
+        assert(result.len() == 2 && result[0] is .None)
+        assert(result[1] == .Some(42u32))
+        let empty_map = Map.new<str, Option<Record_Leaf>>()
+        let empty_output = f_echo_map(empty_map)?
+        assert(empty_output.len() == 0)
+        let entries = Map.new<str, Option<Record_Leaf>>()
+        entries.insert("one\0", .Some(Record_Leaf { f_text: "é\0", f_flag: false }))
+        entries.insert("empty", .None)
+        let before = RecordTest.input_frees()
+        let output = f_echo_map(entries)?
+        assert(RecordTest.input_frees() == before + 1)
+        let .Some(.Some(item)) = output.lookup("one\0") else { assert(false); return }
+        assert(item.f_text == "é\0" && !item.f_flag)
+        let .Some(.None) = output.lookup("empty") else { assert(false); return }
+        let calls = RecordTest.calls()
+        let staged_frees = RecordTest.input_frees()
+        RecordTest.allocation_mode(2)
+        let staging_failed = try { f_echo_map(entries)?; false } catch { UniffiError { code } => code == -2 }
+        assert(staging_failed && RecordTest.calls() == calls && RecordTest.input_frees() == staged_frees + 1)
+        for mode in 9u8..11u8 {
+            RecordTest.mode(mode)
+            let frees = RecordTest.frees()
+            let calls = RecordTest.calls()
+            let invalid = try { f_echo_map(entries)?; false } catch { UniffiError { code } => code == -2 }
+            assert(invalid && RecordTest.frees() == frees + 1 && RecordTest.calls() == calls + 1)
+        }
+    }
+}
+
+test "record results and existing payload errors coexist" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let before = RecordTest.frees()
+        let yes = f_make(true)?
+        let no = f_make(false)?
+        assert(yes.f_number == -42 && yes.f_flag && !no.f_flag)
+        assert(yes.f_text == "hello é\0")
+        assert(yes.f_data.len() == 3 && yes.f_data[0] == 0 && yes.f_data[1] == 255 && yes.f_data[2] == 42)
+        assert(RecordTest.frees() == before + 2)
+        let typed = try { f_check()?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Failed { f_0, f_1 } => f_0 == "error é" && !f_1
+            }
+            UniffiError { .. } => false
+        }
+        assert(typed)
+        let panic = try { f_panicking()?; false } catch { UniffiError { code } => code == 2 }
+        assert(panic)
+    }
+}
+
+test "record arguments stage once and transfer checked bytes" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let data = Vec.new<u8>()
+        data.push(0)
+        data.push(255)
+        data.push(128)
+        let record = Record_ResultRecord { f_number: -214, f_flag: false, f_text: "é\0🦀", f_data: data }
+        let frees = RecordTest.input_frees()
+        let before = RecordTest.calls()
+        let result = f_echo_record(record, true)?
+        assert(result.f_number == -214 && result.f_flag && result.f_text == "é\0🦀")
+        assert(result.f_data.len() == 3 && result.f_data[0] == 0 && result.f_data[1] == 255 && result.f_data[2] == 128)
+        assert(RecordTest.input_frees() == frees + 1 && RecordTest.calls() == before + 1)
+        let empty = Record_ResultRecord { f_number: 0, f_flag: true, f_text: "", f_data: Vec.new<u8>() }
+        let frees = RecordTest.input_frees()
+        assert(f_consume_record(empty)? == 0)
+        assert(RecordTest.input_frees() == frees + 1)
+        let input = Record_InputOnly { f_enabled: true, f_label: "é\0" }
+        let frees = RecordTest.input_frees()
+        assert(f_consume_input_only(input)?)
+        assert(RecordTest.input_frees() == frees + 1)
+        let frees = RecordTest.input_frees()
+        let panicked = try { f_panic_record(record)?; false } catch { UniffiError { code } => code == 2 }
+        assert(panicked && RecordTest.input_frees() == frees + 1)
+    }
+}
+
+test "record staging failures never reach Rust and dispose allocations" {
+    provide { UniffiScalarBridge, RecordTest } {
+        let record = Record_ResultRecord { f_number: 0, f_flag: false, f_text: "hello", f_data: Vec.new<u8>() }
+        let before = RecordTest.calls()
+        RecordTest.allocation_mode(1)
+        let allocation_failed = try { f_consume_record(record)?; false } catch { UniffiError { code } => code == 2 }
+        assert(allocation_failed && RecordTest.calls() == before)
+        let frees = RecordTest.input_frees()
+        RecordTest.allocation_mode(2)
+        let malformed = try { f_consume_record(record)?; false } catch { UniffiError { code } => code == -2 }
+        assert(malformed && RecordTest.calls() == before && RecordTest.input_frees() == frees + 1)
+    }
+}
+
+test "malformed record wire frees native result once without retry" {
+    provide { UniffiScalarBridge, RecordTest } {
+        for mode in 1u8..8u8 {
+            RecordTest.mode(mode)
+            let before = RecordTest.frees()
+            let calls = RecordTest.calls()
+            let rejected = try { f_make(true)?; false } catch { UniffiError { code } => code == -2 }
+            assert(rejected)
+            assert(RecordTest.frees() == before + 1)
+            assert(RecordTest.calls() == calls + 1)
+        }
+    }
+}

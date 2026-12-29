@@ -1,0 +1,13 @@
+Package {
+    name: "set_values_test"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_set_values_fixture_*", "ffi_set_values_fixture_*", "uniffi_blood_copy_*"]
+        linux: Link {
+            libs: ["set_values_fixture"]
+            lib_dirs: ["vendor"]
+            c_sources: ["uniffi_blood_copy.c"]
+        }
+    }
+}

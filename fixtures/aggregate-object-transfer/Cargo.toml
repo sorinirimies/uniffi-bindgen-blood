@@ -1,0 +1,16 @@
+[package]
+name = "aggregate_object_transfer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+stock_nested = []
+
+[dependencies]
+uniffi = "0.33"

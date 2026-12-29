@@ -23,8 +23,9 @@ def "test fixture loader path has no implicit current directory" [] {
 }
 
 def "test ownership probe aliases only expected allocator exports" [] {
-    let source = '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free" "uniffi_demo_fn_func_flat_failure" "uniffi_demo_fn_func_rich_failure" "uniffi_demo_fn_clone_counter" "uniffi_demo_fn_free_counter" "ffi_demo_rust_future_complete_u32" "ffi_demo_rust_future_free_u32"'
-    assert equal (instrument_bindings $source) '"uniffi_test_alloc" "uniffi_test_free" "uniffi_test_flat_failure" "uniffi_test_rich_failure" "uniffi_test_object_clone" "uniffi_test_object_free" "uniffi_test_future_complete" "uniffi_test_future_free"'
+    let source = '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free" "uniffi_demo_fn_func_flat_failure" "uniffi_demo_fn_func_rich_failure" "uniffi_demo_fn_func_echo_deep" "uniffi_demo_fn_clone_counter" "uniffi_demo_fn_free_counter" "ffi_demo_rust_future_complete_u32" "ffi_demo_rust_future_free_u32"'
+    assert equal (instrument_bindings $source) '"uniffi_test_alloc" "uniffi_test_free" "uniffi_test_flat_failure" "uniffi_test_rich_failure" "uniffi_test_echo_deep" "uniffi_test_object_clone" "uniffi_test_object_free" "uniffi_test_future_complete" "uniffi_test_future_free"'
+    assert error { instrument_bindings ($source | str replace '"uniffi_demo_fn_func_echo_deep"' '') }
     assert error { instrument_bindings '"ffi_demo_rustbuffer_alloc"' }
     assert error { instrument_bindings '"ffi_demo_rustbuffer_free"' }
     assert error { instrument_bindings '"ffi_demo_rustbuffer_alloc" "ffi_demo_rustbuffer_free"' }

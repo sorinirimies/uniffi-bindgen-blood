@@ -1,0 +1,17 @@
+// Exercise upstream's nested records and both optional-result paths through Rust.
+test "nested lines and optional intersection" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let line = Record_Line {
+            f_start: Record_Point { f_coord_x: 0.0f64, f_coord_y: 0.0f64 },
+            f_end: Record_Point { f_coord_x: 2.0f64, f_coord_y: 2.0f64 },
+        }
+        let cross = Record_Line {
+            f_start: Record_Point { f_coord_x: 0.0f64, f_coord_y: 2.0f64 },
+            f_end: Record_Point { f_coord_x: 2.0f64, f_coord_y: 0.0f64 },
+        }
+        assert(f_gradient(line)? == 1.0f64)
+        let .Some(point) = f_intersection(line, cross)? else { assert(false); return }
+        assert(point.f_coord_x == 1.0f64 && point.f_coord_y == 1.0f64)
+        assert(f_intersection(line, line)? is .None)
+    }
+}

@@ -1,0 +1,46 @@
+extern service CallbackBridge {
+    fn run(input: u32) -> i32 = "callback_bridge_run"
+    fn calls() -> u32 = "callback_bridge_calls"
+    fn clones() -> u32 = "callback_bridge_clones"
+    fn frees() -> u32 = "callback_bridge_frees"
+    fn live() -> u32 = "callback_bridge_live"
+    fn worker_rejected() -> u32 = "callback_bridge_worker_rejected"
+    fn rust_worker_rejected() -> u32 = "callback_bridge_rust_worker_rejected"
+    fn reentry_rejected() -> u32 = "callback_bridge_reentry_rejected"
+    fn stale() -> i32 = "callback_bridge_stale"
+    fn release() = "callback_bridge_release"
+}
+
+@export("callback_blood_eval")
+pub fn callback_blood_eval(value: u32) -> u32 {
+    value + 7
+}
+
+test "scoped callbacks reject worker, stale and reentrant calls" {
+    provide { CallbackBridge } {
+        assert(CallbackBridge.run(101) == -1)
+        assert(CallbackBridge.live() == 0)
+        assert(CallbackBridge.run(5) == 0)
+        assert(CallbackBridge.calls() == 1)
+        assert(CallbackBridge.clones() == 3)
+        assert(CallbackBridge.frees() == 3)
+        assert(CallbackBridge.live() == 1)
+        assert(CallbackBridge.worker_rejected() == 1)
+        assert(CallbackBridge.rust_worker_rejected() == 1)
+        assert(CallbackBridge.reentry_rejected() == 1)
+        // The returned handle remains allocated but its frame is revoked.
+        assert(CallbackBridge.run(9) == 0)
+        assert(CallbackBridge.calls() == 1)
+        assert(CallbackBridge.clones() == 3)
+        assert(CallbackBridge.frees() == 4)
+        assert(CallbackBridge.live() == 1)
+        assert(CallbackBridge.stale() == -1)
+        assert(CallbackBridge.worker_rejected() == 1)
+        assert(CallbackBridge.rust_worker_rejected() == 1)
+        assert(CallbackBridge.reentry_rejected() == 1)
+        CallbackBridge.release()
+        assert(CallbackBridge.frees() == 5)
+        assert(CallbackBridge.live() == 0)
+        assert(CallbackBridge.stale() == -1)
+    }
+}

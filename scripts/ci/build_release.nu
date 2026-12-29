@@ -21,9 +21,12 @@ export def build_args [target?: string]: nothing -> list<string> {
 }
 
 # Gitea's release: its Linux targets, cross-built with zig when they are musl.
-def "main gitea" [--out: string = "dist"] {
+def "main gitea" [--out: string = "dist", --alpha] {
     let here = $env.CURRENT_FILE | path dirname
-    for t in (gitea_targets $LINUX) {
+    let all_targets = (gitea_targets $LINUX)
+    let targets = if $alpha { $all_targets | where {|t| $t | str starts-with 'x86_64-'} } else { $all_targets }
+    if ($targets | is-empty) { error make {msg: 'release target list is empty'} }
+    for t in $targets {
         let cmd = if $LINUX == "musl" { "zigbuild" } else { "build" }
         ^cargo $cmd ...(build_args $t)
         ^nu ($here | path join package.nu) $t --out $out

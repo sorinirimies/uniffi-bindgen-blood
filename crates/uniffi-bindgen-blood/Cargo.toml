@@ -1,6 +1,5 @@
 [package]
 name = "uniffi-bindgen-blood"
-publish = false
 description = "Generate Blood bindings for UniFFI libraries"
 readme = "README.md"
 keywords = []
@@ -26,6 +25,7 @@ camino.workspace = true
 clap.workspace = true
 toml.workspace = true
 uniffi_bindgen.workspace = true
+uniffi_meta.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

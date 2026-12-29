@@ -71,6 +71,12 @@ def gitea_releases [api: string, headers: record]: nothing -> list {
 }
 
 def main [keep: string, --gitea-api: string, --dry-run] {
+    # Never allow a pre-release (including one invoked manually) to delete
+    # previously released assets. Stable-release behavior is unchanged.
+    if ($keep | str contains '-') {
+        print -e $"⏭️  ($keep) is a prerelease; no assets deleted"
+        return
+    }
     if $gitea_api != null {
         let headers = { Authorization: $"token ($env.GITEA_TOKEN)" }
         let releases = from_gitea (gitea_releases $gitea_api $headers)

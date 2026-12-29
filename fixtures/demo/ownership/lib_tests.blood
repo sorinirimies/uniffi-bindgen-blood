@@ -9,6 +9,7 @@ priv extern service Probe {
     fn reset(nth: u64) = "uniffi_test_reset"
     fn allocated() -> u64 = "uniffi_test_allocated"
     fn freed() -> u64 = "uniffi_test_freed"
+    fn deep_mode(mode: u64) = "uniffi_test_deep_mode"
     fn object_reset(nth: u64) = "uniffi_test_object_reset"
     fn object_clones() -> u64 = "uniffi_test_object_clones"
     fn object_frees() -> u64 = "uniffi_test_object_frees"
@@ -68,6 +69,29 @@ test "malformed returned data is freed before decoding fails" {
         let copied = copy_owned(move buffer)?
         assert(Probe.freed() == 1)
         assert((try decode_bytes(copied)).is_err())
+    }
+}
+
+test "malformed deep returned values free their Rust buffer exactly once" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let first = Vec.new<str>(); first.push("ok")
+        let second = Vec.new<str>(); second.push("bad")
+        let values = Vec.new<Option<Vec<str>>>()
+        values.push(.Some(first)); values.push(.Some(second))
+        for mode in 1u64..7u64 {
+            Probe.reset(0)
+            Probe.deep_mode(mode)
+            let result = try f_echo_deep(values)
+            Probe.deep_mode(0)
+            let .Err(error) = result else { assert(false); return }
+            assert(error.code == -2)
+            // Rust consumes the input; the explicit free is the copied result.
+            assert(Probe.allocated() == 1 && Probe.freed() == 1)
+        }
+        Probe.reset(0)
+        let result = f_echo_deep(values)?
+        assert(result.len() == 2)
+        assert(Probe.allocated() == 1 && Probe.freed() == 1)
     }
 }
 
@@ -227,5 +251,32 @@ test "invalid continuation frees future without completing" {
         assert(Probe.future_polls() == 1u64)
         assert(Probe.future_completes() == 0u64)
         assert(Probe.future_frees() == 1u64)
+    }
+}
+
+test "recursive malformed copied buffers are freed once" {
+    provide { UniffiFfi, UniffiBloodCopy, Probe } {
+        let bytes = Vec.new<u8>()
+        write_wire_u32(mut bytes, 42u32)
+        write_wire_u32(mut bytes, 0u32)
+        write_wire_u32(mut bytes, 2u32)
+        // A complete first child with an owned string, then a truncated second.
+        write_wire_u32(mut bytes, 7u32)
+        write_wire_u32(mut bytes, 3u32)
+        bytes.push(97u8); bytes.push(98u8); bytes.push(99u8)
+        write_wire_u32(mut bytes, 0u32)
+        write_wire_u32(mut bytes, 8u32)
+        write_wire_u32(mut bytes, 5u32)
+        bytes.push(120u8)
+        Probe.reset(0)
+        let status = empty_status()
+        let buffer = UniffiFfi.alloc(bytes.len(), mut status)
+        assert(status.code == 0)
+        UniffiBloodCopy.to_rust(buffer.data, bytes.view_of())
+        let copied = copy_owned(move buffer)?
+        assert(Probe.allocated() == 1 && Probe.freed() == 1)
+        let result = try decode_record_RecursiveNode(copied)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == -2 && Probe.freed() == 1)
     }
 }

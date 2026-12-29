@@ -8,7 +8,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 
 export def release_payload [tag: string, title: string, notes: string] {
-    { tag_name: $tag, name: $"($title) ($tag)", body: $notes }
+    { tag_name: $tag, name: $"($title) ($tag)", body: $notes, prerelease: ($tag | str contains '-alpha.') }
 }
 
 def main [tag: string, --api: string, --dir: path = "dist", --title: string = "UniFFI Bindgen Blood"] {

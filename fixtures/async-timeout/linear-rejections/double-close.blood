@@ -1,0 +1,5 @@
+fn double_close() needs { UniffiFfi, UniffiBloodAsync } fails { UniffiError } {
+    let value = f_object_result_timeout(1u32, 5000u32)?
+    close_TimedObject(move value)?
+    close_TimedObject(move value)?
+}

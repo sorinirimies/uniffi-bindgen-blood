@@ -1,0 +1,86 @@
+pub extern service AdapterProbe {
+    fn reset() = "adapter_probe_reset"
+    fn corrupt() = "adapter_probe_corrupt"
+    fn fail_clone() = "adapter_probe_fail_clone"
+    fn frees() -> u32 = "adapter_probe_frees"
+}
+
+test "adapter branches transfer exactly one returned owner" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = f_drops()?
+        let calls = f_calls()?
+        let none: Option<Object_Item> = .None
+        let result = call_optional(move none, 0)?
+        match move result { .None => {}, .Some(item) => { close_item_quiet(move item); assert(false) } }
+        if true {
+            let none2: Option<Object_Item> = .None
+            let result2 = call_optional(move none2, 1)?
+            let .Some(created) = move result2 else { assert(false); return }
+            defer close_item_quiet(move created)
+            assert(f_Item_value(created)? == 17)
+        }
+        let owner = f_Item_new(31)?
+        let result3 = call_optional(.Some(move owner), 0)?
+        match move result3 { .None => {}, .Some(item) => { close_item_quiet(move item); assert(false) } }
+        assert(f_drops()? == before + 2)
+        if true {
+            let owner2 = f_Item_new(42)?
+            defer close_item_quiet(move owner2)
+            if true {
+                let other = clone_Item(owner2)?
+                let result4 = call_optional(.Some(move other), 2)?
+                let .Some(alias) = move result4 else { assert(false); return }
+                defer close_item_quiet(move alias)
+                assert(f_Item_value(alias)? == 42)
+                assert(f_Item_value(owner2)? == 42)
+                assert(f_drops()? == before + 2)
+            }
+            assert(f_Item_value(owner2)? == 42)
+            assert(f_drops()? == before + 2)
+        }
+        assert(f_drops()? == before + 3)
+        assert(f_calls()? == calls + 4)
+    }
+}
+
+test "panic and clone failure close the input and do not duplicate calls" {
+    provide { UniffiFfi, UniffiBloodCopy, AdapterProbe } {
+        let before = f_drops()?
+        let calls = f_calls()?
+        let owner = f_Item_new(1)?
+        let panic = try {
+            let output = call_optional(.Some(move owner), 3)?
+            close_optional_item(move output)
+            false
+        } catch { UniffiError { code } => code == 2 }
+        assert(panic)
+        assert(f_drops()? == before + 1)
+        assert(f_calls()? == calls + 1)
+        let owner2 = f_Item_new(2)?
+        AdapterProbe.reset()
+        AdapterProbe.fail_clone()
+        let failed = try {
+            let output = call_optional(.Some(move owner2), 2)?
+            close_optional_item(move output)
+            false
+        } catch { UniffiError { code } => code == 2 }
+        assert(failed)
+        assert(f_drops()? == before + 2)
+        assert(f_calls()? == calls + 1)
+    }
+}
+
+test "malformed actual absent buffer is not none and is freed" {
+    provide { UniffiFfi, UniffiBloodCopy, AdapterProbe } {
+        AdapterProbe.reset()
+        AdapterProbe.corrupt()
+        let input: Option<Object_Item> = .None
+        let failed = try {
+            let output = call_optional(move input, 0)?
+            close_optional_item(move output)
+            false
+        } catch { UniffiError { code } => code == -2 }
+        assert(failed)
+        assert(AdapterProbe.frees() == 1)
+    }
+}

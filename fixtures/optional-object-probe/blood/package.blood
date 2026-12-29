@@ -1,0 +1,13 @@
+Package {
+    name: "optional_object_proof"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["optional_probe_*"]
+        linux: Link {
+            c_sources: ["bridge.c"]
+            libs: ["optional_object_probe"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

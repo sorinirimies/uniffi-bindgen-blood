@@ -32,7 +32,9 @@ jobs:
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
       matrix: ${{ steps.m.outputs.matrix }}
+      publish_enabled: ${{ steps.p.outputs.publish_enabled }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,7 +49,10 @@ jobs:
         run: nu scripts/ci/check_versions.nu "${{ steps.v.outputs.tag }}"
       - name: Build matrix
         id: m
-        run: nu scripts/project.nu matrix >> "$GITHUB_OUTPUT"
+        run: nu scripts/project.nu matrix ${{ steps.v.outputs.prerelease == 'true' && '--alpha' || '' }} >> "$GITHUB_OUTPUT"
+      - name: Determine whether crates.io publication is enabled
+        id: p
+        run: nu scripts/project.nu publish-enabled >> "$GITHUB_OUTPUT"
 
   gate:
     name: Quality gate
@@ -67,6 +72,10 @@ jobs:
       - name: Install system packages
         run: nu scripts/ci/apt.nu
       - run: nu scripts/ci/quality_gate.nu
+      - name: Install Blood fixture dependencies
+        run: nu scripts/ci/blood_deps.nu
+      - name: Pinned Blood fixtures and clean packaged-binary smoke
+        run: nu scripts/ci/blood_ci.nu --package-smoke-clean
 
   build:
     name: Build ${{ matrix.target }}
@@ -137,13 +146,26 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - name: Publish stable release
+        if: needs.validate.outputs.prerelease != 'true'
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.validate.outputs.tag }}
           name: UniFFI Bindgen Blood ${{ needs.validate.outputs.version }}
           body_path: RELEASE_NOTES.md
           files: dist/*
+      - name: Publish alpha prerelease
+        if: needs.validate.outputs.prerelease == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: UniFFI Bindgen Blood ${{ needs.validate.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          files: dist/*
+          prerelease: true
+          make_latest: false
       - name: Keep binaries only on the newest release
+        if: needs.validate.outputs.prerelease != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: nu scripts/ci/prune_releases.nu ${{ needs.validate.outputs.tag }}
@@ -151,6 +173,7 @@ jobs:
   crates-io:
     name: crates.io
     needs: [validate, publish]
+    if: needs.validate.outputs.publish_enabled == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -166,4 +189,4 @@ jobs:
       - name: Publish crates (idempotent)
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
-        run: nu scripts/ci/publish_crate.nu
+        run: nu scripts/ci/publish_crate.nu --require-configured

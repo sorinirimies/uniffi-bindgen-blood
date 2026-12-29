@@ -1,0 +1,22 @@
+[package]
+name = "rust_only_trait_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+foreign = []
+foreign_only = []
+async_method = []
+owned_method = []
+async_input = []
+nested_input = []
+object_method = []
+
+[dependencies]
+uniffi = "0.33"

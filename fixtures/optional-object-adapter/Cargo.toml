@@ -1,0 +1,16 @@
+[package]
+name = "optional_object_adapter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+stock-option = []
+
+[dependencies]
+uniffi = "0.33"

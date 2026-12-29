@@ -1,0 +1,9 @@
+test "timed and ordinary async providers use their own waiters" {
+    provide { left.UniffiFfi, left.UniffiBloodCopy, left.UniffiBloodAsync, timed_left.UniffiFfi, timed_left.UniffiBloodCopy, timed_left.UniffiBloodAsync } {
+        assert(left.f_work(40)? == 41)
+        assert(left.f_work_timeout(40, 1000)? == 41)
+        assert(timed_left.f_work(40)? == 42)
+        assert(left.f_echo("x")? == "alpha:x")
+        assert(timed_left.f_echo("x")? == "beta:x")
+    }
+}

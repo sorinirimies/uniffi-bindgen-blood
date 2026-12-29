@@ -1,0 +1,3 @@
+[workspace]
+members = ["alpha", "beta", "combined", "gamma", "combined-bad"]
+resolver = "2"

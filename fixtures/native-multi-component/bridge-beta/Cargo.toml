@@ -1,0 +1,13 @@
+[package]
+name = "bridge-beta"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+invalid = []
+external = ["dep:bridge-alpha", "bridge-alpha/external"]
+
+[dependencies]
+bridge-alpha = { path = "../bridge-alpha", optional = true }
+uniffi = "0.33"

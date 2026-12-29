@@ -1,0 +1,13 @@
+Package {
+    name: "native_multi_component"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_blood_scalar_*", "uniffi_blood_timed_scalar_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_scalar_bridge_uniffi_bridge_alpha.c", "uniffi_blood_scalar_bridge_uniffi_bridge_beta.c", "uniffi_blood_scalar_bridge_bridge_custom.c"]
+            libs: ["native_multi_combined", "pthread"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

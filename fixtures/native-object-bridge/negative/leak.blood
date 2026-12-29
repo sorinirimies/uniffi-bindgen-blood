@@ -1,0 +1,3 @@
+pub fn leak() needs { UniffiScalarBridge } fails { UniffiError } {
+    let value = f_make(0, false)?
+}

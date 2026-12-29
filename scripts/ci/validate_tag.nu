@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # UniFFI Bindgen Blood — Validate release tag
 # ──────────────────────────────────────────────────────────────────────────────
-# Validates that a tag matches the vX.Y.Z pattern and outputs the tag and the
+# Validates stable vX.Y.Z tags or vX.Y.Z-alpha.N tags and outputs the tag and the
 # bare version string.  Used by CI release workflows so validation logic lives
 # in one place rather than being duplicated across GitHub / Gitea YAML.
 #
@@ -27,23 +27,23 @@
 #
 # On invalid input this raises a catchable error (via `error make`) so that
 # callers — including test harnesses — can intercept it with `try / catch`.
-export def validate [tag: string]: nothing -> record<tag: string, version: string> {
+export def validate [tag: string]: nothing -> record<tag: string, version: string, prerelease: bool> {
     if ($tag | is-empty) {
         error make {
             msg: $"Tag is empty — nothing to validate."
         }
     }
 
-    let pattern = '^v\d+\.\d+\.\d+$'
+    let pattern = '^v\d+\.\d+\.\d+(-alpha\.(0|[1-9]\d*))?$'
     if ($tag | find --regex $pattern | is-empty) {
         error make {
-            msg: $"Tag '($tag)' does not match vX.Y.Z — aborting."
+            msg: $"Tag '($tag)' does not match vX.Y.Z or vX.Y.Z-alpha.N — aborting."
         }
     }
 
     let version = ($tag | str replace 'v' '')
 
-    { tag: $tag, version: $version }
+    { tag: $tag, version: $version, prerelease: ($tag | str contains '-alpha.') }
 }
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -65,4 +65,5 @@ def main [tag: string] {
     #   nu scripts/ci/validate_tag.nu "$TAG" >> "$GITHUB_OUTPUT"
     print $"tag=($result.tag)"
     print $"version=($result.version)"
+    print $"prerelease=($result.prerelease)"
 }

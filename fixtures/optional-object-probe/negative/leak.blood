@@ -1,0 +1,3 @@
+pub fn leak_optional() needs { OptionalProbe } {
+    let value: Option<Counter> = .Some(new_counter(7))
+}

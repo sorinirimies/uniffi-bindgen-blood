@@ -1,0 +1,15 @@
+extern service CallbackBridge {
+    fn run(input: u32) -> i32 = "callback_bridge_run"
+}
+
+@export("callback_blood_eval")
+pub fn callback_blood_eval(value: u32) -> u32 {
+    let divisor = value - 5
+    value / divisor
+}
+
+test "Blood trap across native callback" {
+    provide { CallbackBridge } {
+        let _result = CallbackBridge.run(5)
+    }
+}

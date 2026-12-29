@@ -1,0 +1,31 @@
+// Upstream chronology: time codecs, nested options and declared failures.
+test "duration timestamp and options" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let time = UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }
+        let duration = UniffiDuration { seconds: 3u64, nanoseconds: 250000000u32 }
+        let same = f_return_timestamp(time)?
+        assert(same.seconds == -2i64 && same.nanoseconds == 500000000u32)
+        let dur = f_return_duration(duration)?
+        assert(dur.seconds == 3u64 && dur.nanoseconds == 250000000u32)
+        let added = f_add(time, duration)?
+        assert(added.seconds == 1i64 && added.nanoseconds == 750000000u32)
+        assert(f_optional(.Some(time), .Some(duration))?)
+        assert(!f_optional(.None, .Some(UniffiDuration { seconds: 3u64, nanoseconds: 250000000u32 }))?)
+        assert(!f_optional(.Some(UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }), .None)?)
+        let pre = f_get_pre_epoch_timestamp()?
+        assert(pre.seconds == -2i64 && pre.nanoseconds == 999000000u32)
+    }
+}
+
+test "real declared time difference failure" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = UniffiTimestamp { seconds: -2i64, nanoseconds: 0u32 }
+        let after = UniffiTimestamp { seconds: 2i64, nanoseconds: 0u32 }
+        let result = try { f_diff(before, after)?; false } catch {
+            Error_ChronologicalError { value: Enum_ChronologicalError.V_TimeDiffError { message } } => message.len() > 0,
+            Error_ChronologicalError { value: _ } => false,
+            UniffiError { code: _ } => false,
+        }
+        assert(result)
+    }
+}

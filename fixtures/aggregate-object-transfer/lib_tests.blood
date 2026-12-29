@@ -1,0 +1,105 @@
+priv fn close_transfer_quiet(move value: Object_Transfer) needs { UniffiFfi } {
+    let _ignored = try close_Transfer(move value)
+}
+priv fn close_item_quiet(move value: Object_Item) needs { UniffiFfi } {
+    let _ignored = try close_Item(move value)
+}
+
+// Validate the complete manifest before attempting to claim any object.
+// This fixed-size example bounds allocation and rejects duplicate/out-of-range slots.
+priv fn valid_manifest(bytes: Vec<u8>) -> bool {
+    if bytes.len() != 6 { return false }
+    let view = bytes.view_of()
+    if view[0] != 1 || view[1] != 2 { return false }
+    if view[2] >= 2 || view[4] >= 2 || view[2] == view[4] { return false }
+    return true
+}
+
+// The transfer and every successfully claimed linear handle have their own
+// cleanup before the next fallible call. None of the manifest bytes are handles.
+priv fn consume_transfer(move transfer: Object_Transfer) -> bool needs { UniffiFfi, UniffiBloodCopy } fails { UniffiError, Error_ClaimError } {
+    defer close_transfer_quiet(move transfer)
+    let manifest = f_Transfer_manifest(transfer)?
+    if !valid_manifest(manifest) { return false }
+    let first = f_Transfer_take(transfer, manifest.view_of()[2])?
+    defer close_item_quiet(move first)
+    let second = f_Transfer_take(transfer, manifest.view_of()[4])?
+    defer close_item_quiet(move second)
+    assert(f_Item_value(first)? == 42)
+    assert(f_Item_value(second)? == 84)
+    return true
+}
+
+test "full manifest validation before claims and malformed real producer output" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = f_drops()?
+        let claims = f_claims()?
+        assert(consume_transfer(move f_make_transfer(0, false)?)?)
+        assert(f_drops()? == before + 2)
+        assert(f_claims()? == claims + 2)
+        for mode in 1u8..4u8 {
+            let calls = f_claims()?
+            let dropped = f_drops()?
+            assert(!consume_transfer(move f_make_transfer(mode, false)?)?)
+            assert(f_claims()? == calls)
+            assert(f_drops()? == dropped + 2)
+        }
+    }
+}
+
+priv fn fail_after_first_claim(move transfer: Object_Transfer) needs { UniffiFfi, UniffiBloodCopy } fails { UniffiError, Error_ClaimError } {
+    defer close_transfer_quiet(move transfer)
+    let first = f_Transfer_take(transfer, 0)?
+    defer close_item_quiet(move first)
+    let unexpected = f_Transfer_take(transfer, 0)?
+    defer close_item_quiet(move unexpected)
+}
+
+test "fallible exit after a partial claim closes both claimed and unclaimed objects" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = f_drops()?
+        let transfer = f_make_transfer(0, false)?
+        let result: Option<()> = try fail_after_first_claim(move transfer)
+        assert(result == .None)
+        assert(f_drops()? == before + 2)
+    }
+}
+
+test "duplicate and out of range claim and partial claim cleanup" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = f_drops()?
+        if true {
+            let transfer = f_make_transfer(0, false)?
+            defer close_transfer_quiet(move transfer)
+            let first = f_Transfer_take(transfer, 0)?
+            defer close_item_quiet(move first)
+            let duplicate: Option<Object_Item> = try f_Transfer_take(transfer, 0)
+            match move duplicate { .None => {}, .Some(item) => { close_item_quiet(move item); assert(false) } }
+            let out_of_range: Option<Object_Item> = try f_Transfer_take(transfer, 2)
+            match move out_of_range { .None => {}, .Some(item) => { close_item_quiet(move item); assert(false) } }
+            assert(f_Item_value(first)? == 42)
+        }
+        assert(f_drops()? == before + 2)
+    }
+}
+
+test "two slots may own independent references to the same arc" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let before = f_drops()?
+        if true {
+            let transfer = f_make_transfer(0, true)?
+            defer close_transfer_quiet(move transfer)
+            let first = f_Transfer_take(transfer, 0)?
+            defer close_item_quiet(move first)
+            if true {
+                let second = f_Transfer_take(transfer, 1)?
+                defer close_item_quiet(move second)
+                assert(f_Item_value(first)? == 42)
+                assert(f_Item_value(second)? == 42)
+                assert(f_drops()? == before)
+            }
+            assert(f_drops()? == before)
+        }
+        assert(f_drops()? == before + 1)
+    }
+}

@@ -1,0 +1,26 @@
+// Behavioral checks for upstream UniFFI 0.33 examples/arithmetic.
+test "arithmetic and booleans" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(f_add(4, 5)? == 9)
+        assert(f_sub(9, 5)? == 4)
+        assert(f_div(20, 4)? == 5)
+        assert(f_equal(42, 42)?)
+        assert(!(f_equal(42, 43)?))
+    }
+}
+
+test "declared overflow error and panic are distinct" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let overflow = try { f_add(18446744073709551615, 1)?; false } catch {
+            Error_ArithmeticError { value } => match value {
+                .V_IntegerOverflow { message } => message.len() > 0
+            }
+            UniffiError { .. } => false
+        }
+        assert(overflow)
+        let panic = try { f_div(1, 0)?; false } catch {
+            UniffiError { code } => code == 2
+        }
+        assert(panic)
+    }
+}

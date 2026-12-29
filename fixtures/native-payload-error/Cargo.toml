@@ -1,0 +1,16 @@
+[package]
+name = "native_payload_error_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+unsupported-payload = []
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+uniffi = "0.33"

@@ -54,8 +54,16 @@ jobs:
         run: nu scripts/ci/check_versions.nu "${{ steps.v.outputs.tag }}"
       - name: Quality gate
         run: nu scripts/ci/quality_gate.nu
+      - name: Install Blood fixture dependencies
+        run: nu scripts/ci/blood_deps.nu
+      - name: Pinned Blood linked ABI fixture
+        run: nu scripts/ci/blood_ci.nu
       - name: Build and package
+        if: steps.v.outputs.prerelease != 'true'
         run: nu scripts/ci/build_release.nu gitea --out dist
+      - name: Build and package alpha for Linux x86-64
+        if: steps.v.outputs.prerelease == 'true'
+        run: nu scripts/ci/build_release.nu gitea --out dist --alpha
       - name: Release notes
         run: nu scripts/ci/release_notes.nu ${{ steps.v.outputs.tag }}
       - name: Create Forgejo release
@@ -63,6 +71,7 @@ jobs:
           GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: nu scripts/ci/gitea_release.nu ${{ steps.v.outputs.tag }} --api "${{ github.server_url }}/api/v1/repos/${{ github.repository }}" --dir dist
       - name: Keep binaries only on the newest release
+        if: steps.v.outputs.prerelease != 'true'
         env:
           GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: nu scripts/ci/prune_releases.nu ${{ steps.v.outputs.tag }} --gitea-api "${{ github.server_url }}/api/v1/repos/${{ github.repository }}"

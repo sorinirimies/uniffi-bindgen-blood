@@ -1,0 +1,6 @@
+test "separately generated scalar providers use their own native shims" {
+    provide { left_provider.UniffiScalarBridge, right_provider.UniffiScalarBridge } {
+        assert(left_provider.f_value(40)? == 41)
+        assert(right_provider.f_value(40)? == 42)
+    }
+}

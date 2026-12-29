@@ -1,0 +1,13 @@
+extern service ScalarTest {
+    fn calls() -> u64 = "scalar_test_calls"
+}
+
+test "mismatched contract or checksum does not call Rust" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let before = ScalarTest.calls()
+        let result = try f_add(4, 5)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == -1)
+        assert(ScalarTest.calls() == before)
+    }
+}

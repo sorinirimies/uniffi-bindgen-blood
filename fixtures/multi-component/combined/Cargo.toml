@@ -1,0 +1,12 @@
+[package]
+name = "combined"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+alpha = { path = "../alpha" }
+beta = { path = "../beta" }

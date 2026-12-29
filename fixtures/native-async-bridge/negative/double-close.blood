@@ -1,0 +1,5 @@
+pub fn double_close_async_object() needs { UniffiScalarBridge } fails { UniffiError } {
+    let value = f_object_result_timeout(0u32, 5000u32)?
+    close_AsyncObject(move value)?
+    close_AsyncObject(move value)?
+}

@@ -1,5 +1,7 @@
 /* Test-only interceptors: count real Rust allocations/frees and inject failure. */
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef struct { uint64_t capacity, len, data; } RustBuffer;
 typedef struct { int8_t code; RustBuffer error_buf; } RustCallStatus;
@@ -63,6 +65,34 @@ RustBuffer uniffi_test_rich_failure(uint8_t which, RustCallStatus *status) {
     return result;
 }
 
+/* Corrupt the second element after a valid first element in a real nested result.
+ * All mutations stay within the Rust allocation; the wrapper must free it before
+ * attempting to decode. A layout mismatch is a fixture failure, not a skipped test. */
+extern RustBuffer uniffi_demo_fn_func_echo_deep(RustBuffer, RustCallStatus *);
+static _Thread_local uint64_t deep_mode;
+void uniffi_test_deep_mode(uint64_t mode) { deep_mode = mode; }
+RustBuffer uniffi_test_echo_deep(RustBuffer value, RustCallStatus *status) {
+    RustBuffer result = uniffi_demo_fn_func_echo_deep(value, status);
+    if (deep_mode == 0) return result;
+    static const uint8_t expected[] = {
+        0, 0, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 2, 'o', 'k',
+        1, 0, 0, 0, 1, 0, 0, 0, 3, 'b', 'a', 'd'
+    };
+    uint8_t *bytes = (uint8_t *)(uintptr_t)result.data;
+    if (status->code != 0 || result.len != sizeof(expected) || bytes == NULL ||
+        memcmp(bytes, expected, sizeof(expected)) != 0) abort();
+    switch (deep_mode) {
+        case 1: bytes[15] = 2; break; /* invalid nested option tag */
+        case 2: bytes[16] = 0xff; break; /* negative nested sequence count */
+        case 3: bytes[20] = 0xff; break; /* negative nested string length */
+        case 4: bytes[24] = 0xff; break; /* invalid UTF-8 after valid element */
+        case 5: result.len--; break; /* truncated nested string */
+        case 6: bytes[23] = 0; break; /* valid empty string with trailing bytes */
+        default: abort();
+    }
+    return result;
+}
+
 /* Fail a chosen object clone while forwarding other clones/frees to Rust. */
 extern uint64_t uniffi_demo_fn_clone_counter(uint64_t, RustCallStatus *);
 extern void uniffi_demo_fn_free_counter(uint64_t, RustCallStatus *);
@@ -83,7 +113,6 @@ void uniffi_test_object_free(uint64_t handle, RustCallStatus *status) {
 /* Intercept the real u32 future ABI, retaining no waiter pointers after forwarding. */
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdlib.h>
 typedef void (*Continuation)(uint64_t, int8_t);
 extern void ffi_demo_rust_future_poll_u32(uint64_t, Continuation, uint64_t);
 extern uint32_t ffi_demo_rust_future_complete_u32(uint64_t, RustCallStatus *);

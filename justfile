@@ -57,6 +57,10 @@ test-nu:
 test-blood:
     nu scripts/ci/blood_fixture.nu
 
+# Selected upstream fixtures (pinned Zig fixture checkout, Blood 0.0.23 on PATH)
+test-upstream fixtures:
+    nu scripts/ci/upstream_fixtures.nu --fixtures {{ quote(fixtures) }}
+
 fmt:
     cargo fmt --all
 

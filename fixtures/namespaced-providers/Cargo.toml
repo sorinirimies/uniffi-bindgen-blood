@@ -1,0 +1,3 @@
+[workspace]
+members = ["left", "right", "combined", "duplicate-left", "duplicate-right"]
+resolver = "2"

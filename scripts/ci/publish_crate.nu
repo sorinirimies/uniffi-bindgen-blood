@@ -23,6 +23,12 @@ export def package_args [crates: list<string>]: nothing -> list<string> {
     $crates | each {|c| ["-p" $c] } | flatten
 }
 
+# An explicit publish job may never report success without trying any crate.
+export def validate_publish_request [crates: list<string>, token: string, required: bool] {
+    if ($crates | is-empty) { error make {msg: "No crates configured for publication"} }
+    if $required and ($token | is-empty) { error make {msg: "Publish job requires CARGO_REGISTRY_TOKEN"} }
+}
+
 def publish [crate: string] {
     let r = do { ^cargo publish -p $crate --locked } | complete
     print $r.stdout $r.stderr
@@ -34,13 +40,19 @@ def publish [crate: string] {
     exit 1
 }
 
-def main [crate?: string, --dry-run] {
+def main [crate?: string, --dry-run, --require-configured] {
     let crates = if $crate != null { [$crate] } else { $PUBLISH }
+    let token = ($env.CARGO_REGISTRY_TOKEN? | default "")
+    if ($crates | is-empty) and not $require_configured and not $dry_run {
+        print "No crates configured — publication disabled"
+        return
+    }
+    validate_publish_request $crates $token $require_configured
     if $dry_run {
         ^cargo publish --dry-run --locked ...(package_args $crates)
         return
     }
-    if ($env.CARGO_REGISTRY_TOKEN? | default "" | is-empty) {
+    if ($token | is-empty) {
         print "CARGO_REGISTRY_TOKEN not set — skipping crates.io"
         return
     }

@@ -1,0 +1,14 @@
+extern service FlatTest {
+    fn calls() -> u64 = "flat_test_calls"
+}
+test "contract and checksum fail before invoking Rust" {
+    provide { UniffiScalarBridge, FlatTest } {
+        let before = FlatTest.calls()
+        let rejected = try { f_check(0)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -1
+        }
+        assert(rejected)
+        assert(FlatTest.calls() == before)
+    }
+}

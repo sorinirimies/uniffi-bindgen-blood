@@ -1,0 +1,31 @@
+[package]
+name = "native_async_bridge_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+uniffi = "0.33"
+
+[features]
+owned = []
+throwing = []
+method = []
+object_input = []
+object_owned = []
+object_throwing = []
+object_method = []
+object_method_throwing_owned = []
+object_nested = []
+structured_method = []
+structured_error = []
+structured_owned = []
+structured_input_owned = []
+structured_input_method = []
+structured_input_error = []
+structured_input_object = []

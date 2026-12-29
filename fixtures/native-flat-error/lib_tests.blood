@@ -1,0 +1,143 @@
+extern service FlatTest {
+    fn mode(value: u8) = "flat_test_mode"
+    fn frees() -> u64 = "flat_test_frees"
+    fn calls() -> u64 = "flat_test_calls"
+}
+
+priv fn close_flat_quiet(move value: Object_FlatObject) needs { UniffiScalarBridge } {
+    let _ignored = try close_FlatObject(move value)
+}
+
+test "flat errors on sync and async methods preserve the receiver" {
+    provide { UniffiScalarBridge, FlatTest } {
+        let before = f_object_drops()?
+        if true {
+            let object = f_make_flat_object()?
+            defer close_flat_quiet(move object)
+            assert(f_FlatObject_check(object, 4u32)? == 5u32)
+            let missing = try { f_FlatObject_check(object, 0u32)?; false } catch {
+                Error_Problem { value } => match value {
+                    .V_Missing { message } => message == "missing é\0"
+                    _ => false
+                }
+                UniffiError { .. } => false
+            }
+            assert(missing)
+            FlatTest.mode(3u8)
+            let freed_before_bad = FlatTest.frees()
+            let malformed = try { f_FlatObject_check(object, 0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(malformed && FlatTest.frees() == freed_before_bad + 1u64)
+            let invalid = try { f_FlatObject_async_check_timeout(object, 1u32, 5000u32)?; false } catch {
+                Error_Problem { value } => value is .V_Invalid
+                UniffiError { .. } => false
+            }
+            assert(invalid)
+            let freed = FlatTest.frees()
+            let expired = try { f_FlatObject_async_check_timeout(object, 0u32, 0u32)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -4
+            }
+            assert(expired && FlatTest.frees() == freed + 1u64)
+            assert(f_object_drops()? == before)
+        }
+        assert(f_object_drops()? == before + 1u64)
+    }
+}
+
+test "flat errors preserve variants and messages" {
+    provide { UniffiScalarBridge, FlatTest } {
+        assert(f_check(4)? == 5)
+        assert(!f_check_bool(true)?)
+        f_check_void(true)?
+        let bool_error = try { f_check_bool(false)?; false } catch {
+            Error_Problem { value } => value is .V_Invalid
+            UniffiError { .. } => false
+        }
+        assert(bool_error)
+        let void_error = try { f_check_void(false)?; false } catch {
+            Error_Problem { value } => value is .V_Missing
+            UniffiError { .. } => false
+        }
+        assert(void_error)
+        let before = FlatTest.frees()
+        let value = try { f_check(0)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Missing { message } => message == "missing é\0"
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(value)
+        assert(FlatTest.frees() == before + 1)
+        let other = try { f_check(1)?; false } catch {
+            Error_Problem { value } => value is .V_Invalid
+            UniffiError { .. } => false
+        }
+        assert(other)
+        let panic = try { f_check(2)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic)
+    }
+}
+
+test "async flat errors retain variant and message" {
+    provide { UniffiScalarBridge, FlatTest } {
+        assert(f_async_check(4u32)? == 5u32)
+        let before = FlatTest.frees()
+        let missing = try { f_async_check(0u32)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Missing { message } => message == "missing é\0"
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(missing && FlatTest.frees() == before + 1)
+        let panic = try { f_async_check(2u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == 2
+        }
+        assert(panic && FlatTest.frees() == before + 2)
+    }
+}
+
+test "timed flat errors preserve type or dispose on deadline" {
+    provide { UniffiScalarBridge, FlatTest } {
+        assert(f_async_check_timeout(4u32, 5000u32)? == 5u32)
+        let before = FlatTest.frees()
+        let missing = try { f_async_check_timeout(0u32, 5000u32)?; false } catch {
+            Error_Problem { value } => match value {
+                .V_Missing { message } => message == "missing é\0"
+                _ => false
+            }
+            UniffiError { .. } => false
+        }
+        assert(missing && FlatTest.frees() == before + 1)
+        let expired = try { f_async_check_timeout(0u32, 0u32)?; false } catch {
+            Error_Problem { .. } => false
+            UniffiError { code } => code == -4
+        }
+        assert(expired && FlatTest.frees() == before + 2)
+    }
+}
+
+test "malformed and oversized flat errors free once" {
+    provide { UniffiScalarBridge, FlatTest } {
+        for mode in 1u8..8u8 {
+            FlatTest.mode(mode)
+            let before = FlatTest.frees()
+            let calls = FlatTest.calls()
+            let malformed = try { f_check(0)?; false } catch {
+                Error_Problem { .. } => false
+                UniffiError { code } => code == -2
+            }
+            assert(malformed)
+            assert(FlatTest.frees() == before + 1)
+            assert(FlatTest.calls() == calls + 1)
+        }
+    }
+}

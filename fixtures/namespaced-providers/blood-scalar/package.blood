@@ -1,0 +1,13 @@
+Package {
+    name: "namespaced_scalar"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_blood_scalar_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_scalar_bridge_left_provider.c", "uniffi_blood_scalar_bridge_right_provider.c"]
+            libs: ["namespaced_scalar"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

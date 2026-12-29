@@ -43,6 +43,36 @@ fn float32(value: f32) -> f32 {
 fn no_result() {}
 
 #[uniffi::export]
+fn echo_duration(value: std::time::Duration) -> std::time::Duration { value }
+#[uniffi::export]
+fn echo_durations(value: Vec<Option<std::time::Duration>>) -> Vec<Option<std::time::Duration>> { value }
+#[derive(uniffi::Record)]
+struct DurationRecord { duration: std::time::Duration }
+#[uniffi::export]
+fn echo_duration_record(value: DurationRecord) -> DurationRecord { value }
+
+#[uniffi::export]
+fn echo_timestamp(value: std::time::SystemTime) -> std::time::SystemTime { value }
+#[uniffi::export]
+fn echo_timestamps(value: Vec<Option<std::time::SystemTime>>) -> Vec<Option<std::time::SystemTime>> { value }
+#[derive(uniffi::Record)]
+struct TimestampRecord { timestamp: std::time::SystemTime }
+#[uniffi::export]
+fn echo_timestamp_record(value: TimestampRecord) -> TimestampRecord { value }
+#[uniffi::export]
+fn timestamp_before_epoch_fraction() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH - std::time::Duration::from_millis(1500)
+}
+#[uniffi::export]
+fn timestamp_ambiguous_near_epoch() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH - std::time::Duration::from_millis(500)
+}
+#[derive(uniffi::Record)]
+struct TimestampNode { when: std::time::SystemTime, children: Vec<TimestampNode> }
+#[uniffi::export]
+fn echo_timestamp_node(value: TimestampNode) -> TimestampNode { value }
+
+#[uniffi::export]
 fn echo_string(value: String) -> String {
     value
 }
@@ -360,3 +390,22 @@ async fn async_f32(value: f32) -> f32 { value }
 async fn async_f64(value: f64) -> f64 { value }
 #[uniffi::export]
 async fn async_object(value: std::sync::Arc<Counter>) -> std::sync::Arc<Counter> { value }
+
+#[derive(uniffi::Record)]
+struct RecursiveNode { value: u32, name: String, children: Vec<RecursiveNode> }
+
+#[derive(uniffi::Enum)]
+enum RecursiveTree { Leaf { value: u32 }, Branch { children: Vec<RecursiveTree> } }
+
+#[uniffi::export]
+fn echo_recursive_node(value: RecursiveNode) -> RecursiveNode { value }
+
+#[uniffi::export]
+fn echo_recursive_tree(value: RecursiveTree) -> RecursiveTree { value }
+
+#[derive(uniffi::Record)]
+struct RecA { next: RecB }
+#[derive(uniffi::Record)]
+struct RecB { nodes: Vec<RecA> }
+#[uniffi::export]
+fn echo_mutual(value: RecA) -> RecA { value }

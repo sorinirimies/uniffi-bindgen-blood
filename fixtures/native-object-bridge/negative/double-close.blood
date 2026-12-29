@@ -1,0 +1,5 @@
+pub fn double_close() needs { UniffiScalarBridge } fails { UniffiError } {
+    let value = f_make(0, false)?
+    close_Counter(move value)?
+    close_Counter(move value)?
+}

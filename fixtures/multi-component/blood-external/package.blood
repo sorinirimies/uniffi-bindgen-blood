@@ -1,0 +1,13 @@
+Package {
+    name: "external_components"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_alpha_*", "ffi_alpha_*", "uniffi_gamma_*", "ffi_gamma_*", "uniffi_beta_*", "ffi_beta_*",  "uniffi_blood_copy_*", "uniffi_blood_wait_*", "uniffi_test_external_*"]
+        linux: Link {
+            c_sources: ["error_probe.c", "uniffi_blood_copy.c", "uniffi_blood_async_alpha.c", "uniffi_blood_async_beta.c", "uniffi_blood_async_gamma.c"]
+            libs: ["combined_bad", "pthread"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

@@ -1,0 +1,16 @@
+test "independent native bridge components" {
+    provide { uniffi_bridge_alpha.UniffiScalarBridge, uniffi_bridge_beta.UniffiScalarBridge, bridge_custom.UniffiScalarBridge } {
+        assert(uniffi_bridge_alpha.f_toggle(false)? == true)
+        assert(uniffi_bridge_alpha.f_toggle(true)? == false)
+        assert(uniffi_bridge_beta.f_toggle(false)? == false)
+        assert(uniffi_bridge_beta.f_toggle(true)? == true)
+        assert(uniffi_bridge_alpha.f_echo("hé\0")? == "alpha:hé\0")
+        assert(uniffi_bridge_beta.f_echo("hé\0")? == "beta:hé\0")
+        assert(uniffi_bridge_alpha.f_work(40)? == 41u32)
+        assert(uniffi_bridge_beta.f_work(40)? == 42u32)
+        assert(uniffi_bridge_alpha.f_work_timeout(40, 1000)? == 41u32)
+        assert(uniffi_bridge_beta.f_work_timeout(40, 1000)? == 42u32)
+        assert(bridge_custom.f_echo("own")? == "alpha:own")
+        assert(bridge_custom.f_work_timeout(1, 1000)? == 2u32)
+    }
+}

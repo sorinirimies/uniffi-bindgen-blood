@@ -1,0 +1,3 @@
+[workspace]
+members = ["bridge-alpha", "bridge-beta", "combined"]
+resolver = "2"

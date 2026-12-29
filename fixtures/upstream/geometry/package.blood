@@ -1,0 +1,13 @@
+Package {
+    name: "upstream_geometry"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_uniffi_geometry_*", "ffi_uniffi_geometry_*", "uniffi_blood_copy_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_copy.c"]
+            libs: ["uniffi_geometry"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

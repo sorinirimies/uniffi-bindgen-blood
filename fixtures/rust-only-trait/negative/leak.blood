@@ -1,0 +1,3 @@
+fn leak() needs { UniffiFfi } fails { UniffiError } {
+    let value = f_make(1)?
+}

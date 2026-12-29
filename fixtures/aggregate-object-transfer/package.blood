@@ -1,0 +1,13 @@
+Package {
+    name: "aggregate_object_transfer_test"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["uniffi_aggregate_object_transfer_*", "ffi_aggregate_object_transfer_*", "uniffi_blood_copy_*"]
+        linux: Link {
+            c_sources: ["uniffi_blood_copy.c"]
+            libs: ["aggregate_object_transfer"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

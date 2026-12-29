@@ -1,0 +1,28 @@
+[package]
+name = "custom_scalar_fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+owned_after = []
+owned_before = []
+owned_return = []
+nested = []
+multiple = []
+async_custom = []
+method_custom = []
+object_argument = []
+declared_error = []
+nested_custom = []
+string_custom = []
+record_custom = []
+
+[dependencies]
+uniffi = "0.33"
+thiserror = "2"

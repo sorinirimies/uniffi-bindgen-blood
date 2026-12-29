@@ -1,0 +1,13 @@
+Package {
+    name: "native_abi_bridge"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["bridge_*"]
+        linux: Link {
+            c_sources: ["bridge.c"]
+            libs: ["demo"]
+            lib_dirs: ["vendor"]
+        }
+    }
+}

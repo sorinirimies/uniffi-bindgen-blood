@@ -1,0 +1,3 @@
+pub fn leak_async_object() needs { UniffiScalarBridge } fails { UniffiError } {
+    let value = f_object_result(0u32)?
+}

@@ -1,0 +1,3 @@
+fn leak() needs { UniffiFfi, UniffiBloodAsync } fails { UniffiError } {
+    let value = f_object_result_timeout(1u32, 5000u32)?
+}

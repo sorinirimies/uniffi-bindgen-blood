@@ -116,6 +116,87 @@ test "multiple mixed owned values and panic" {
     }
 }
 
+test "duration linked roundtrips and wire validation" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let zero = f_echo_duration(UniffiDuration { seconds: 0u64, nanoseconds: 0u32 })?
+        assert(zero.seconds == 0 && zero.nanoseconds == 0)
+        let maximum = UniffiDuration { seconds: 18446744073709551615u64, nanoseconds: 999999999u32 }
+        let got = f_echo_duration(maximum)?
+        assert(got.seconds == 18446744073709551615u64 && got.nanoseconds == 999999999u32)
+        let values = Vec.new<Option<UniffiDuration>>()
+        values.push(.None); values.push(.Some(maximum))
+        let nested = f_echo_durations(values)?
+        assert(nested.len() == 2 && nested.view_of()[0] is .None)
+        let .Some(value) = nested.view_of()[1] else { assert(false); return }
+        assert(value.seconds == 18446744073709551615u64 && value.nanoseconds == 999999999u32)
+        let record = f_echo_duration_record(Record_DurationRecord { f_duration: UniffiDuration { seconds: 18446744073709551615u64, nanoseconds: 999999999u32 } })?
+        assert(record.f_duration.nanoseconds == 999999999u32)
+        let invalid = UniffiDuration { seconds: 0u64, nanoseconds: 1000000000u32 }
+        assert((try f_echo_duration(invalid)).is_err())
+        let encoded = encode_duration(UniffiDuration { seconds: 0x0102030405060708u64, nanoseconds: 0x11223344u32 })?
+        assert(encoded.len() == 12 && encoded.view_of()[0] == 1 && encoded.view_of()[7] == 8 && encoded.view_of()[8] == 0x11 && encoded.view_of()[11] == 0x44)
+        let short = Vec.new<u8>(); short.push(0u8)
+        assert((try decode_duration(short)).is_err())
+        let bad = Vec.new<u8>()
+        for _i in 0..8u64 { bad.push(0u8) }
+        bad.push(0x3bu8); bad.push(0x9au8); bad.push(0xcau8); bad.push(0x00u8)
+        assert((try decode_duration(bad)).is_err())
+        let trailing = encode_duration(zero)?; trailing.push(0u8)
+        assert((try decode_duration(trailing)).is_err())
+    }
+}
+
+test "timestamp epoch signed fraction nested and checked wire" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let epoch = f_echo_timestamp(UniffiTimestamp { seconds: 0i64, nanoseconds: 0u32 })?
+        assert(epoch.seconds == 0i64 && epoch.nanoseconds == 0u32)
+        let before = UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }
+        let pre = f_echo_timestamp(before)?
+        assert(pre.seconds == -2i64 && pre.nanoseconds == 500000000u32)
+        let from_rust = f_timestamp_before_epoch_fraction()?
+        assert(from_rust.seconds == -2i64 && from_rust.nanoseconds == 500000000u32)
+        let post = f_echo_timestamp(UniffiTimestamp { seconds: 4i64, nanoseconds: 123456789u32 })?
+        assert(post.seconds == 4i64 && post.nanoseconds == 123456789u32)
+        let nested = Vec.new<Option<UniffiTimestamp>>()
+        nested.push(.None); nested.push(.Some(UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }))
+        let got = f_echo_timestamps(nested)?
+        assert(got.len() == 2 && got.view_of()[0] is .None)
+        let .Some(inner) = got.view_of()[1] else { assert(false); return }
+        assert(inner.seconds == -2i64 && inner.nanoseconds == 500000000u32)
+        let record = f_echo_timestamp_record(Record_TimestampRecord { f_timestamp: UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 } })?
+        assert(record.f_timestamp.seconds == -2i64 && record.f_timestamp.nanoseconds == 500000000u32)
+        let children = Vec.new<Record_TimestampNode>()
+        children.push(Record_TimestampNode { f_when: UniffiTimestamp { seconds: -2i64, nanoseconds: 500000000u32 }, f_children: Vec.new<Record_TimestampNode>() })
+        let node = f_echo_timestamp_node(Record_TimestampNode { f_when: UniffiTimestamp { seconds: 0i64, nanoseconds: 0u32 }, f_children: children })?
+        assert(node.f_children.len() == 1 && node.f_children.view_of()[0].f_when.seconds == -2i64)
+        let wire = encode_timestamp(before)?
+        assert(wire.len() == 12 && wire.view_of()[0] == 0xff && wire.view_of()[7] == 0xff)
+        assert(wire.view_of()[8] == 0x1d && wire.view_of()[9] == 0xcd && wire.view_of()[10] == 0x65 && wire.view_of()[11] == 0x00)
+        assert((try f_echo_timestamp(UniffiTimestamp { seconds: -1i64, nanoseconds: 500000000u32 })).is_err())
+        assert((try f_echo_timestamp(UniffiTimestamp { seconds: 0i64, nanoseconds: 1000000000u32 })).is_err())
+        let short = Vec.new<u8>(); short.push(0u8)
+        assert((try decode_timestamp(short)).is_err())
+        let bad = Vec.new<u8>()
+        for _i in 0..8u64 { bad.push(0u8) }
+        bad.push(0x3bu8); bad.push(0x9au8); bad.push(0xcau8); bad.push(0x00u8)
+        assert((try decode_timestamp(bad)).is_err())
+        let min = Vec.new<u8>(); min.push(0x80u8)
+        for _i in 0..11u64 { min.push(0u8) }
+        assert((try decode_timestamp(min)).is_err())
+        assert((try encode_timestamp(UniffiTimestamp { seconds: 0x8000000000000000u64.to_i64(), nanoseconds: 0u32 })).is_err())
+        let edge = UniffiTimestamp { seconds: 0x8000000000000000u64.to_i64(), nanoseconds: 1u32 }
+        let edge_decoded = decode_timestamp(encode_timestamp(edge)?)?
+        assert(edge_decoded.seconds == 0x8000000000000000u64.to_i64() && edge_decoded.nanoseconds == 1u32)
+        let one_before = f_echo_timestamp(UniffiTimestamp { seconds: -1i64, nanoseconds: 0u32 })?
+        assert(one_before.seconds == -1i64 && one_before.nanoseconds == 0u32)
+        let trailing = encode_timestamp(epoch)?; trailing.push(0u8)
+        assert((try decode_timestamp(trailing)).is_err())
+        // UniFFI 0.33 serializes -0.5s and +0.5s identically; decode as +0.5s.
+        let ambiguous = f_timestamp_ambiguous_near_epoch()?
+        assert(ambiguous.seconds == 0i64 && ambiguous.nanoseconds == 500000000u32)
+    }
+}
+
 test "nested u32 containers roundtrip" {
     provide { UniffiFfi, UniffiBloodCopy } {
         assert(f_echo_optional_u32(.None)? is .None)
@@ -673,5 +754,112 @@ test "async owned values typed failure and panic" {
         }
         assert(panic)
         assert(f_async_drop_count()? == before + 5u32)
+    }
+}
+
+fn recursive_node(depth: u32) -> Record_RecursiveNode {
+    let children = Vec.new<Record_RecursiveNode>()
+    if depth > 0u32 { children.push(recursive_node(depth - 1u32)) }
+    Record_RecursiveNode { f_value: depth, f_name: "🦀", f_children: children }
+}
+
+test "recursive record linked and limits" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let result = f_echo_recursive_node(recursive_node(3u32))?
+        assert(result.f_value == 3u32 && result.f_name == "🦀")
+        assert(result.f_children.view_of()[0].f_value == 2u32)
+        let too_deep = try f_echo_recursive_node(recursive_node(80u32))
+        let .Err(error) = too_deep else { assert(false); return }
+        assert(error.code == -2)
+    }
+}
+
+test "recursive enum linked" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let children = Vec.new<Enum_RecursiveTree>()
+        children.push(Enum_RecursiveTree.V_Leaf { f_0: 42u32 })
+        let root = Enum_RecursiveTree.V_Branch { f_0: children }
+        let result = f_echo_recursive_tree(root)?
+        match result {
+            .V_Branch { f_0 } => match f_0.view_of()[0] {
+                .V_Leaf { f_0 } => assert(f_0 == 42u32),
+                _ => assert(false),
+            },
+            _ => assert(false),
+        }
+    }
+}
+
+test "recursive malformed and over depth wire" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+    assert(f_add(1, 2)? == 3)
+    let bytes = Vec.new<u8>()
+    for _i in 0..80u64 {
+        write_wire_u32(mut bytes, 42u32)
+        write_wire_u32(mut bytes, 0u32)
+        write_wire_u32(mut bytes, 1u32)
+    }
+    write_wire_u32(mut bytes, 1u32)
+    write_wire_u32(mut bytes, 0u32)
+    write_wire_u32(mut bytes, 0u32)
+    let too_deep = try decode_record_RecursiveNode(bytes)
+    let .Err(error) = too_deep else { assert(false); return }
+    assert(error.code == -2)
+    let truncated = Vec.new<u8>()
+    write_wire_u32(mut truncated, 42u32)
+    write_wire_u32(mut truncated, 0u32)
+    write_wire_u32(mut truncated, 1u32)
+    let invalid = try decode_record_RecursiveNode(truncated)
+    let .Err(error) = invalid else { assert(false); return }
+    assert(error.code == -2)
+    let bad_tag = Vec.new<u8>()
+    write_wire_u32(mut bad_tag, 0u32)
+    let invalid_enum = try decode_enum_RecursiveTree(bad_tag)
+    let .Err(error) = invalid_enum else { assert(false); return }
+    assert(error.code == -2)
+    }
+}
+
+test "recursive work budget" {
+    provide { UniffiFfi } {
+        assert(f_add(1, 2)? == 3)
+        let encoded = encode_record_RecursiveNode(recursive_node(2u32))?
+        let offset = 0u64
+        let budget = 3u64
+        let result = try read_bounded_record_RecursiveNode(encoded.view_of(), mut offset, 0u32, mut budget)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == -2 && budget == 0u64)
+        let output = Vec.new<u8>()
+        let byte_budget = 5u64
+        let result = try write_bounded_string(mut output, "123456", 0u32, mut byte_budget)
+        assert(result.is_err() && output.len() == 0u64)
+    }
+}
+
+test "mutual recursive record linked" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        let inner = Record_RecA { f_next: Record_RecB { f_nodes: Vec.new<Record_RecA>() } }
+        let children = Vec.new<Record_RecA>()
+        children.push(inner)
+        let root = Record_RecA { f_next: Record_RecB { f_nodes: children } }
+        let result = f_echo_mutual(root)?
+        assert(result.f_next.f_nodes.len() == 1u64)
+        assert(result.f_next.f_nodes.view_of()[0].f_next.f_nodes.len() == 0u64)
+    }
+}
+
+test "recursive encoded size limit" {
+    provide { UniffiFfi } {
+        assert(f_add(1, 2)? == 3)
+        let children = Vec.new<Record_RecursiveNode>()
+        for _i in 0..83334u64 {
+            children.push(Record_RecursiveNode {
+                f_value: 0u32, f_name: "", f_children: Vec.new<Record_RecursiveNode>()
+            })
+        }
+        let root = Record_RecursiveNode { f_value: 0u32, f_name: "", f_children: children }
+        let result = try encode_record_RecursiveNode(root)
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == -2)
     }
 }

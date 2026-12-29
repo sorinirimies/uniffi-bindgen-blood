@@ -1,0 +1,79 @@
+// Test-only adapter: raw handles are encapsulated in a linear Blood owner.
+pub extern service OptionalProbe {
+    fn new(value: u32) -> u64 = "optional_probe_new"
+    fn free(handle: u64) = "optional_probe_free"
+    fn count() -> u32 = "optional_probe_count"
+    fn truncated_result() -> u8 = "optional_probe_truncated_result"
+    fn value(handle: u64) -> u32 = "optional_probe_value"
+    fn echo(handle: u64, stage_failure: u8, panic_call: u8, mut status: [i32]) -> u64 = "optional_probe_echo"
+}
+
+pub linear struct Counter { priv handle: u64 }
+
+pub fn new_counter(value: u32) -> Counter needs { OptionalProbe } {
+    Counter { handle: OptionalProbe.new(value) }
+}
+
+pub fn close_optional(move value: Option<Counter>) needs { OptionalProbe } {
+    match move value {
+        .Some(item) => { let Counter { handle } = move item; OptionalProbe.free(handle) }
+        .None => {}
+    }
+}
+
+// The C side consumes the encoded object handle on both success and failure.
+pub fn echo_optional(move value: Option<Counter>, stage_failure: bool, panic_call: bool, mut status: [i32]) -> Option<Counter> needs { OptionalProbe } {
+    let handle = match move value {
+        .Some(item) => { let Counter { handle } = move item; handle }
+        .None => 0u64
+    }
+    let fail = if stage_failure { 1u8 } else { 0u8 }
+    let panic = if panic_call { 1u8 } else { 0u8 }
+    let returned = OptionalProbe.echo(handle, fail, panic, mut status)
+    if returned == 0 { .None } else { .Some(Counter { handle: returned }) }
+}
+
+test "some and none roundtrip transfer a single native owner" {
+    provide { OptionalProbe } {
+        let before = OptionalProbe.count()
+        let status = Vec.new<i32>()
+        status.push(0)
+        let input: Option<Counter> = .Some(new_counter(91))
+        let output = echo_optional(move input, false, false, mut status.view_of_mut())
+        assert(status.view_of()[0] == 0)
+        let .Some(owner) = move output else { assert(false); return }
+        assert(OptionalProbe.value(owner.handle) == 91)
+        assert(OptionalProbe.count() == before)
+        close_optional(.Some(move owner))
+        assert(OptionalProbe.count() == before + 1)
+        let empty: Option<Counter> = .None
+        let result = echo_optional(move empty, false, false, mut status.view_of_mut())
+        assert(status.view_of()[0] == 0)
+        close_optional(move result)
+        assert(OptionalProbe.count() == before + 1)
+    }
+}
+
+test "truncated result loses the only recoverable handle without instrumentation" {
+    provide { OptionalProbe } {
+        assert(OptionalProbe.truncated_result() == 1)
+    }
+}
+
+test "staging failure and rust panic consume the transferred owner" {
+    provide { OptionalProbe } {
+        let before = OptionalProbe.count()
+        let status = Vec.new<i32>()
+        status.push(0)
+        let input: Option<Counter> = .Some(new_counter(31))
+        let failed = echo_optional(move input, true, false, mut status.view_of_mut())
+        assert(status.view_of()[0] == -2)
+        close_optional(move failed)
+        assert(OptionalProbe.count() == before + 1)
+        let input2: Option<Counter> = .Some(new_counter(32))
+        let panicked = echo_optional(move input2, false, true, mut status.view_of_mut())
+        assert(status.view_of()[0] == 2)
+        close_optional(move panicked)
+        assert(OptionalProbe.count() == before + 2)
+    }
+}

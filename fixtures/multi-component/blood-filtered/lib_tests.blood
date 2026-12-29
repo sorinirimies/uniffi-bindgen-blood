@@ -1,0 +1,12 @@
+test "filtered ordinary enum is not another component's error" {
+    provide { UniffiFfi, UniffiBloodCopy } {
+        assert(match f_ordinary_problem(false)? {
+            .V_Good => true
+            .V_Other => false
+        })
+        assert(match f_ordinary_problem(true)? {
+            .V_Good => false
+            .V_Other => true
+        })
+    }
+}

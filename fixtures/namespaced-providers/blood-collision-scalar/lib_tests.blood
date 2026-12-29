@@ -1,0 +1,5 @@
+test "first scalar provider remains reachable" {
+    provide { left_provider.UniffiScalarBridge } {
+        assert(left_provider.f_value(1u32)? == 11u32)
+    }
+}

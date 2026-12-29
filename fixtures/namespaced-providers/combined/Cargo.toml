@@ -1,0 +1,12 @@
+[package]
+name = "namespaced_scalar"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+scalar_left = { path = "../left" }
+scalar_right = { path = "../right" }

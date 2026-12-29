@@ -74,10 +74,17 @@ def "test validate_tag: rejects bare text" [] {
     assert $failed
 }
 
-def "test validate_tag: rejects pre-release suffix" [] {
-    # The CI tag validator only accepts strict vX.Y.Z — no pre-release.
-    let failed = (try { validate "v1.0.0-rc.1"; false } catch { true })
-    assert $failed
+def "test validate_tag: accepts alpha and marks it as prerelease" [] {
+    let alpha = (validate "v0.1.0-alpha.1")
+    assert equal $alpha.version "0.1.0-alpha.1"
+    assert equal $alpha.prerelease true
+    assert equal (validate "v0.1.0").prerelease false
+}
+
+def "test validate_tag: rejects other pre-release suffixes" [] {
+    for tag in [v1.0.0-rc.1 v1.0.0-beta.1 v1.0.0-alpha.01 v1.0.0-alpha.1+build] {
+        assert (try { validate $tag; false } catch { true })
+    }
 }
 
 def "test validate_tag: rejects alpha suffix" [] {

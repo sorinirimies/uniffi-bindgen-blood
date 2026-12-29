@@ -1,0 +1,55 @@
+// These tests are in a distinct package: public exports and explicit FFI grants
+// are required. The runner requests a namespace from the generator.
+priv fn close_counter_quiet(move value: demo_bindings.Object_Counter) needs { demo_bindings.UniffiFfi } {
+    let _ignored = try demo_bindings.close_Counter(move value)
+}
+
+test "independent scalar and boolean calls" {
+    provide { demo_bindings.UniffiFfi } {
+        assert(demo_bindings.f_add(4, 5)? == 9)
+        assert(demo_bindings.f_flip(false)?)
+        assert(!(demo_bindings.f_flip(true)?))
+    }
+}
+
+test "independent owned strings and bytes" {
+    provide { demo_bindings.UniffiFfi, demo_bindings.UniffiBloodCopy } {
+        assert(demo_bindings.f_echo_string("nul\0café 🦀")? == "nul\0café 🦀")
+        let bytes = Vec.new<u8>()
+        bytes.push(0u8); bytes.push(128u8); bytes.push(255u8)
+        let result = demo_bindings.f_echo_bytes(bytes)?
+        assert(result.len() == 3)
+        assert(result.view_of()[0] == 0 && result.view_of()[1] == 128 && result.view_of()[2] == 255)
+    }
+}
+
+test "independent declared errors" {
+    provide { demo_bindings.UniffiFfi, demo_bindings.UniffiBloodCopy } {
+        assert(demo_bindings.f_flat_failure(0u8)? == 7u32)
+        let missing = try { demo_bindings.f_flat_failure(1u8)?; false } catch {
+            demo_bindings.Error_FlatProblem { value } => match value {
+                .V_Missing { message } => message == "missing 🦀"
+                .V_Invalid { message: _ } => false
+            }
+            demo_bindings.UniffiError { .. } => false
+        }
+        assert(missing)
+    }
+}
+
+test "independent objects and blocking async" {
+    provide { demo_bindings.UniffiFfi, demo_bindings.UniffiBloodCopy, demo_bindings.UniffiBloodAsync } {
+        let before = demo_bindings.f_object_drop_count()?
+        if true {
+            let object = demo_bindings.f_Counter_checked_new(42)?
+            defer close_counter_quiet(move object)
+            let clone = demo_bindings.clone_Counter(object)?
+            defer close_counter_quiet(move clone)
+            assert(demo_bindings.f_Counter_value(clone)? == 42)
+            assert(demo_bindings.f_Counter_async_value(object, "value=")? == "value=42")
+            assert(demo_bindings.f_async_worker(5u32)? == 7u32)
+            assert(demo_bindings.f_async_owned("nul\0café 🦀")? == "nul\0café 🦀")
+        }
+        assert(demo_bindings.f_object_drop_count()? == before + 1)
+    }
+}

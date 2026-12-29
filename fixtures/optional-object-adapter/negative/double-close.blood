@@ -1,0 +1,4 @@
+pub fn twice(move value: Option<Object_Item>) needs { UniffiFfi } {
+    close_optional_item(move value)
+    close_optional_item(move value)
+}

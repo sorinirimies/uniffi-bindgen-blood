@@ -1,0 +1,243 @@
+extern service ScalarTest {
+    fn frees() -> u64 = "scalar_test_frees"
+    fn calls() -> u64 = "scalar_test_calls"
+    fn alloc_mode(mode: u8) = "scalar_test_alloc_mode"
+    fn input_frees() -> u64 = "scalar_test_input_frees"
+    fn result_mode(mode: u8) = "scalar_test_result_mode"
+}
+
+test "scalars and void cross the generated bridge" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        assert(f_add(4, 5)? == 9)
+        assert(f_add(18446744073709551615, 0)? == 18446744073709551615)
+        assert(f_signed(-9223372036854775807)? == -9223372036854775807)
+        assert(f_float(1.25, 2.5)? == 3.75)
+        assert(f_float32(1.25)? == 1.25)
+        assert(f_narrow(255, -128, 65535, -32768, 4294967295, -2147483648)?)
+        assert(!(f_narrow(0, 0, 0, 0, 0, 0)?))
+        assert(f_return_u8(255)? == 255)
+        assert(f_return_i8(-128)? == -128)
+        assert(f_return_u16(65535)? == 65535)
+        assert(f_return_i16(-32768)? == -32768)
+        assert(f_return_u32(4294967295)? == 4294967295)
+        assert(f_return_i32(-2147483648)? == -2147483648)
+        assert(f_flip(false)?)
+        assert(!(f_flip(true)?))
+        f_nothing()?
+        let before = ScalarTest.calls()
+        let no_status = Vec.new<u8>()
+        assert(UniffiScalarBridge.call_0(1, 2, mut no_status.view_of_mut()) == 0)
+        assert(ScalarTest.calls() == before)
+    }
+}
+
+test "borrowed bytes remain Blood-owned through calls and panic" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let empty = Vec.new<u8>()
+        let input = Vec.new<u8>(); input.push(0u8); input.push(255u8); input.push(42u8)
+        let before = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        assert(f_borrowed_sum(empty.view_of())? == 0)
+        assert(f_borrowed_sum(input.view_of())? == 297)
+        let result = try f_borrowed_panic(input.view_of())
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.calls() == before + 5)
+        assert(ScalarTest.frees() == frees + 1)
+        assert(input[0] == 0 && input[1] == 255 && input[2] == 42)
+        input.push(1u8)
+        assert(f_borrowed_sum(input.view_of())? == 298)
+    }
+}
+
+test "owned string input is consumed by Rust" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let before = ScalarTest.calls()
+        assert(f_string_length("")? == 0)
+        let input_frees = ScalarTest.input_frees()
+        assert(f_string_length("café\0猫")? == 9)
+        assert(ScalarTest.input_frees() == input_frees + 1)
+        assert(ScalarTest.calls() == before + 2)
+        let frees = ScalarTest.frees()
+        let result = try f_panic_string("owned")
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.calls() == before + 3)
+        assert(ScalarTest.input_frees() == input_frees + 2)
+        assert(ScalarTest.frees() == frees + 1)
+    }
+}
+
+test "owned bytes use framed input and are consumed exactly once" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let empty = Vec.new<u8>()
+        let before = ScalarTest.calls()
+        let inputs = ScalarTest.input_frees()
+        assert(f_z_owned_bytes_sum(empty)? == 0)
+        assert(ScalarTest.input_frees() == inputs + 1)
+        let data = Vec.new<u8>(); data.push(0u8); data.push(255u8); data.push(42u8)
+        assert(f_z_owned_bytes_sum(data)? == 297)
+        assert(ScalarTest.input_frees() == inputs + 2)
+        let echoed = f_z_owned_bytes_echo(data)?
+        assert(echoed.len() == 3 && echoed[0] == 0 && echoed[1] == 255 && echoed[2] == 42)
+        assert(ScalarTest.input_frees() == inputs + 3)
+        let panic = try f_z_owned_bytes_panic(data)
+        let .Err(error) = panic else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.input_frees() == inputs + 4)
+        assert(ScalarTest.calls() == before + 4)
+    }
+}
+
+test "failed owned bytes staging never calls Rust" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let data = Vec.new<u8>(); data.push(255u8)
+        let calls = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        let inputs = ScalarTest.input_frees()
+        ScalarTest.alloc_mode(1)
+        let failed = try f_z_owned_bytes_sum(data)
+        let .Err(error) = failed else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.frees() == frees + 1)
+        ScalarTest.alloc_mode(2)
+        let malformed = try f_z_owned_bytes_sum(data)
+        let .Err(error) = malformed else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.frees() == frees + 2)
+        assert(ScalarTest.input_frees() == inputs + 1)
+        assert(ScalarTest.calls() == calls)
+    }
+}
+
+test "over-capacity lengths release trusted Rust allocations" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let calls = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        let inputs = ScalarTest.input_frees()
+        ScalarTest.alloc_mode(3)
+        let staged = try f_string_length("input")
+        let .Err(error) = staged else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.calls() == calls)
+        assert(ScalarTest.frees() == frees + 1)
+        assert(ScalarTest.input_frees() == inputs + 1)
+        ScalarTest.result_mode(3)
+        let returned = try f_return_string("hello")
+        let .Err(error) = returned else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.calls() == calls + 1)
+        assert(ScalarTest.frees() == frees + 2)
+    }
+}
+
+test "string input rejects invalid UTF-8 before Rust" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let before = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        let bad = Vec.new<u8>(); bad.push(0xc0u8); bad.push(0x80u8)
+        let status = std.bytes.Bytes.zeroed(1).into_vec()
+        assert(UniffiScalarBridge.call_22(bad.view_of(), mut status.view_of_mut()) == 0)
+        assert(status[0] == 254)
+        let surrogate = Vec.new<u8>(); surrogate.push(0xedu8); surrogate.push(0xa0u8); surrogate.push(0x80u8)
+        assert(UniffiScalarBridge.call_22(surrogate.view_of(), mut status.view_of_mut()) == 0)
+        assert(status[0] == 254)
+        let truncated = Vec.new<u8>(); truncated.push(0xf0u8); truncated.push(0x9fu8)
+        assert(UniffiScalarBridge.call_22(truncated.view_of(), mut status.view_of_mut()) == 0)
+        assert(status[0] == 254)
+        let too_large = Vec.new<u8>(); too_large.push(0xf4u8); too_large.push(0x90u8); too_large.push(0x80u8); too_large.push(0x80u8)
+        assert(UniffiScalarBridge.call_22(too_large.view_of(), mut status.view_of_mut()) == 0)
+        assert(status[0] == 254)
+        assert(ScalarTest.calls() == before)
+        assert(ScalarTest.frees() == frees)
+    }
+}
+
+test "failed input staging releases buffers once" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let before = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        ScalarTest.alloc_mode(1)
+        let failure = try f_string_length("input")
+        let .Err(error) = failure else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.frees() == frees + 1)
+        let input_frees = ScalarTest.input_frees()
+        ScalarTest.alloc_mode(2)
+        let malformed = try f_string_length("input")
+        let .Err(error) = malformed else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.frees() == frees + 2)
+        assert(ScalarTest.input_frees() == input_frees + 1)
+        assert(ScalarTest.calls() == before)
+    }
+}
+
+test "owned returns invoke once and free their Rust buffers" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let calls = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        assert(f_return_string("café\0猫")? == "café\0猫")
+        assert(ScalarTest.calls() == calls + 1)
+        assert(ScalarTest.frees() == frees + 1)
+        let bytes = f_return_bytes()?
+        assert(bytes.len() == 3)
+        assert(bytes[0] == 0 && bytes[1] == 255 && bytes[2] == 42)
+        assert(ScalarTest.calls() == calls + 2)
+        assert(ScalarTest.frees() == frees + 2)
+        assert(f_return_string("")? == "")
+        assert(ScalarTest.frees() == frees + 3)
+    }
+}
+
+test "undersized destination still consumes the result once" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let calls = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        let status = std.bytes.Bytes.zeroed(1).into_vec()
+        let output = Vec.new<u8>()
+        assert(UniffiScalarBridge.call_12(mut output.view_of_mut(), mut status.view_of_mut()) == 0)
+        assert(status[0] == 254)
+        assert(ScalarTest.calls() == calls + 1)
+        assert(ScalarTest.frees() == frees + 1)
+    }
+}
+
+test "malformed and oversized owned returns free once" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let calls = ScalarTest.calls()
+        let frees = ScalarTest.frees()
+        ScalarTest.result_mode(1)
+        let invalid = try f_return_string("hello")
+        let .Err(error) = invalid else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.frees() == frees + 1)
+        ScalarTest.result_mode(2)
+        let invalid_bytes = try f_return_bytes()
+        let .Err(error) = invalid_bytes else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.frees() == frees + 2)
+        let at_limit = f_return_large(false)?
+        assert(std.bytes.of_str(at_limit).len() == 1000000)
+        assert(ScalarTest.frees() == frees + 3)
+        let large = try f_return_large(true)
+        let .Err(error) = large else { assert(false); return }
+        assert(error.code == -2)
+        assert(ScalarTest.frees() == frees + 4)
+        let panic = try f_panic_return()
+        let .Err(error) = panic else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.frees() == frees + 5)
+        assert(ScalarTest.calls() == calls + 5)
+    }
+}
+
+test "panic buffer freed once" {
+    provide { UniffiScalarBridge, ScalarTest } {
+        let before = ScalarTest.frees()
+        let result = try f_panic_test()
+        let .Err(error) = result else { assert(false); return }
+        assert(error.code == 2)
+        assert(ScalarTest.frees() == before + 1)
+    }
+}
