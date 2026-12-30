@@ -1,13 +1,13 @@
 # uniffi-bindgen-blood
 
-Generate Blood bindings for UniFFI 0.33 libraries. The first release is an
-**alpha**, with linked verification on Linux x86-64 using Blood 0.0.23. Blood
-itself is pre-alpha and may change its ABI. Foreign callbacks and stock nested
-object handles are not supported. The sections below document supported
-signatures and the tested producer-side alternatives for nested objects.
+Generate Blood bindings for UniFFI 0.33 libraries. The full linked suite is
+verified on Linux x86-64 with Blood 0.0.23. Blood itself is pre-alpha and may
+change its ABI. Foreign callbacks and stock nested object handles are not
+supported. The sections below document supported signatures and the tested
+producer-side alternatives for nested objects.
 
 ```sh
-cargo install uniffi-bindgen-blood --version 0.1.0-alpha.1 --locked
+cargo install uniffi-bindgen-blood --locked
 ```
 
 ## Supported today

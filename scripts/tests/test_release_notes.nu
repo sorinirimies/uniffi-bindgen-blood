@@ -20,7 +20,13 @@ def "test notes: alpha requires explicit version and labels platform" [] {
     let n = (notes "0.1.0-alpha.1" "- Test")
     assert ($n | str contains 'cargo install uniffi-bindgen-blood --version 0.1.0-alpha.1')
     assert ($n | str contains 'Linux x86-64 generator binary')
-    assert not ((notes "0.1.0" "- Test") | str contains '--version')
+}
+
+def "test notes: stable generator archives do not imply linked support on every platform" [] {
+    let n = (notes "0.1.1" "- Test")
+    assert ($n | str contains 'generator archive for your platform')
+    assert ($n | str contains 'full linked suite is verified only on Linux x86-64 with Blood 0.0.23')
+    assert not ($n | str contains '--version')
 }
 
 # The notes listed bare `cargo install` lines; the web UI was easy to miss.

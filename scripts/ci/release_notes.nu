@@ -36,8 +36,8 @@ export def notes [version: string, changes: string]: nothing -> string {
     [
         $"# UniFFI Bindgen Blood ($version)"
         ""
-        (if ($version | str contains '-') { "The alpha archive is a Linux x86-64 generator binary; linked Blood bindings are verified on Linux x86-64 only." } else { "Download the archive for your platform below \(binary at the archive root\)," })
-        "or install from crates.io:"
+        (if ($version | str contains '-') { "The alpha archive is a Linux x86-64 generator binary; linked Blood bindings are verified on Linux x86-64 only." } else { "Download the generator archive for your platform below. The full linked suite is verified only on Linux x86-64 with Blood 0.0.23. You can also install the generator from source." })
+        "Install from crates.io:"
         ""
         "```sh"
         ...(install_lines $version)

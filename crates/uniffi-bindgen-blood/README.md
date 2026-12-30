@@ -1,11 +1,11 @@
 # uniffi-bindgen-blood
 
-Alpha binding generator for UniFFI 0.33 and Blood 0.0.23. Linked verification
-covers Linux x86-64; other platforms are not part of this release's support
-scope. Foreign callbacks and stock nested object handles are not supported.
+Binding generator for UniFFI 0.33 and Blood 0.0.23. The full linked suite is
+verified on Linux x86-64. Blood itself is pre-alpha and may change its ABI.
+Foreign callbacks and stock nested object handles are not supported.
 
 ```sh
-cargo install uniffi-bindgen-blood --version 0.1.0-alpha.1 --locked
+cargo install uniffi-bindgen-blood --locked
 ```
 
 Non-empty local records with supported fields are generated as `Record_<name>`
