@@ -1,10 +1,8 @@
 name: Release
 
-# Push a vX.Y.Z tag (`just release X.Y.Z`): validate tag == Cargo.toml → gate →
-# build the binaries in scripts/project.nu for macOS (arm64, x86-64), Linux
-# (static musl arm64, x86-64) and Windows → GitHub release with the archives +
-# sha256 and git-cliff notes → crates.io, every crate in scripts/project.nu (only
-# if the CRATES_IO_TOKEN secret is set; idempotent).
+# Push a vX.Y.Z tag (`just release X.Y.Z`): validate tag == Cargo.toml and run
+# the release gate. Then publish the crates to crates.io independently of the
+# platform builds. The GitHub release waits for all binary archives.
 
 on:
   push:
@@ -80,7 +78,8 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: [validate, gate]
-    runs-on: ${{ matrix.runner }}
+    # Use the Intel runner pool for Intel macOS, including reruns of older tags.
+    runs-on: ${{ matrix.target == 'x86_64-apple-darwin' && 'macos-15-intel' || matrix.runner }}
     strategy:
       fail-fast: false
       # release_matrix in scripts/project.nu: the targets for its LINUX flavour.
@@ -172,7 +171,7 @@ jobs:
 
   crates-io:
     name: crates.io
-    needs: [validate, publish]
+    needs: [validate, gate]
     if: needs.validate.outputs.publish_enabled == 'true'
     runs-on: ubuntu-latest
     steps:

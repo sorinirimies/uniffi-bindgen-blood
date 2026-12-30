@@ -75,5 +75,8 @@ candidate and verify crates.io indexing and install after the authorized upload.
 A version without a prerelease suffix installs with `cargo install
 uniffi-bindgen-blood --locked`. Multi-platform generator archives do not imply
 multi-platform linked Blood support; keep those claims separate in release notes.
+The GitHub crates.io job waits for tag validation and the release quality gate,
+not the platform archives. To retry an existing tag with repaired workflow
+configuration, dispatch `release.yml` from `main` with that tag as input.
 `just push-all` uses `scripts/remotes.nu` for GitHub, both Gitea servers and
 Codeberg; inspect each remote's history and never force-push over work.

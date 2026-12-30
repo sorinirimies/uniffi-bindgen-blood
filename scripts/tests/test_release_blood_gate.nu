@@ -19,7 +19,8 @@ def "test release gates require pinned linked fixture before builds" [] {
     assert_fixture_steps $gh.jobs.gate.steps GitHub
     assert ("gate" in $gh.jobs.build.needs) "GitHub builds depend on gate"
     assert ("build" in $gh.jobs.publish.needs) "GitHub release depends on build"
-    assert ("publish" in $gh.jobs.crates-io.needs) "crates.io depends on release"
+    assert equal ($gh.jobs.crates-io.needs | sort) [gate validate] "crates.io requires the gate, not binary builds or the GitHub release"
+    assert ($gh.jobs.build.runs-on | str contains "matrix.target == 'x86_64-apple-darwin' && 'macos-15-intel'") "Intel macOS uses the native runner pool"
     assert equal $gh.jobs.crates-io.if "needs.validate.outputs.publish_enabled == 'true'"
     assert (($gh.jobs.crates-io.steps | any {|s| ($s.run? | default "") == "nu scripts/ci/publish_crate.nu --require-configured" })) "publish job fails closed on empty configuration or missing token"
     for host in [.gitea .forgejo] {
